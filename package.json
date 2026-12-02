@@ -1,0 +1,104 @@
+{
+  "name": "raaa-site-editor",
+  "productName": "RAAA Site Editor",
+  "version": "1.0.0",
+  "description": "Desktop editor for the RAAA Rubber Industries website",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --workspace=..",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist": "electron-builder --mac --win",
+    "build:cm": "esbuild ui/vendor-src/codemirror.js --bundle --minify --format=iife --outfile=ui/vendor/codemirror.js",
+    "prestart": "npm run build:cm && node scripts/fetch-git.js",
+    "predev": "npm run build:cm && node scripts/fetch-git.js",
+    "predist": "npm run build:cm && node scripts/fetch-git.js",
+    "predist:mac": "npm run build:cm && node scripts/fetch-git.js",
+    "predist:win": "npm run build:cm && node scripts/fetch-git.js",
+    "fetch:git": "node scripts/fetch-git.js"
+  },
+  "build": {
+    "appId": "com.raaarubber.siteeditor",
+    "productName": "RAAA Site Editor",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**",
+      "ui/**",
+      "!ui/vendor-src/**",
+      "!vendor-git/**",
+      "!scripts/**",
+      "!node_modules/dugite/git/**",
+      "!node_modules/dugite/script/**"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "extraResources": [
+        {
+          "from": "vendor-git/darwin-${arch}",
+          "to": "git",
+          "filter": [
+            "**/*",
+            "!.version"
+          ]
+        }
+      ]
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "extraResources": [
+        {
+          "from": "vendor-git/win32-${arch}",
+          "to": "git",
+          "filter": [
+            "**/*",
+            "!.version"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "icon": "build/icon.png"
+  },
+  "devDependencies": {
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "codemirror": "^6.0.2",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.28.2"
+  },
+  "allowScripts": {
+    "electron@45.5.0": true
+  },
+  "dependencies": {
+    "dugite": "^3.3.3"
+  }
+}

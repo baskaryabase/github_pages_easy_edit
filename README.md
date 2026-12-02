@@ -1,0 +1,68 @@
+# RAAA Site Editor
+
+Desktop app (Electron) for editing this static website and publishing it to GitHub Pages.
+There is no CMS server, database or build step: **the HTML files are the content**.
+
+- **Explorer**: folder tree of every site file. HTML, CSS and JS open in the editor; images open in a viewer. Other files (CNAME, README) are shown but read-only.
+- **+ New file**: creates an HTML page, CSS or JS file in any folder. Names are lowercased, and a name like `css/site.css` creates the folder. New pages get an editable title and paragraphs. They can also copy the header and footer from `index.html`, with links fixed for subfolders.
+  Link the new file yourself: add it to the menu, or add a `<link>`/`<script>` tag in the Raw code tab.
+- **Rename… / Delete** (above the open file): work on pages, stylesheets, scripts and images. `index.html` is locked.
+  - Both dialogs list the pages that link to the file. Those links are not updated automatically.
+  - Moving a page or stylesheet to another folder rewrites its own relative links (`src`, `href`, `url()`), so it keeps its styles and images.
+  - Delete moves the file to the computer's Trash. On **Publish**, renamed or deleted files are removed from GitHub in the same commit. A file someone changed on GitHub since the last download triggers the usual "Publish anyway?" prompt.
+- **Easy edit** tab: forms generated from `data-edit` markers in the page (below).
+- **Raw code** tab: CodeMirror editor for any `.html` / `.css` / `.js` file. Edits the same file, so both tabs stay in sync.
+- **Preview**: the page as it will look after publishing.
+- **Publish**: pushes changed files as one commit. Warns if a file was changed on GitHub since the last download.
+- **Settings → Connect with** (secrets are stored encrypted with the OS keychain):
+  - **Access token**: fine-grained token with "Contents: Read and write" on this repo only. Uses the GitHub REST API.
+  - **SSH key**: the app creates an ed25519 key and shows the public key, with steps to add it as a **deploy key** with **Allow write access** (repo Settings → Deploy keys). The key is limited to this one repo and never expires.
+    - Uses a git bundled in the app (dugite-native), so nothing needs installing. GitHub's host keys are pinned, and your own git config and `~/.ssh/config` are ignored.
+    - Commits are authored as `RAAA Site Editor <site-editor@localhost>`.
+    - The private key is written to a temporary user-only file during each git operation and deleted afterwards.
+- Photos are shrunk to max 1600px. Only images referenced by a page/stylesheet are published.
+- Everything in the repo except `editor/` and dotfiles (`.github/` …) is synced.
+
+## Making a page editable
+
+Any `.html` file in the repo shows up in the editor automatically. Without markers it is
+raw-edit only. Add these attributes to give the owner safe form fields:
+
+With Claude Code, ask it to "make this page editable": the project skill in `.claude/skills/easy-edit/` adds the markers. Check any page with `node .claude/skills/easy-edit/check-markers.js page.html`.
+
+| Attribute | Where | Effect |
+|---|---|---|
+| `data-edit="text"` | any element | Edits its text (plain text, HTML is escaped). |
+| `data-edit="multiline"` | `p`, `h2`, … | Text with line breaks (Enter → `<br>`). |
+| `data-edit="image"` | `img` | Photo picker + photo description (`alt`). |
+| `data-edit="tel"` / `"email"` / `"url"` | inside an `<a>` (or the `<a>` itself) | Edits text and keeps the link's `href` (`tel:`, `mailto:`, `https://`) in sync. |
+| `data-edit="attr:NAME"` | any element | Edits one attribute, e.g. `<meta name="description" data-edit="attr:content">`. |
+| `data-label="…"` | with `data-edit` / `data-edit-list` | Field label the owner sees. |
+| `data-edit-list="Products"` | container | Its **direct children** become a repeatable list: add (copies the last item), remove, reorder. Fields go inside each child. Add `data-item-label="Product"`. |
+| `data-edit-section="About page"` | page/region | Groups fields into a sidebar section. Fields outside any section go to "General". |
+| `data-edit-route="#/about"` | with `data-edit-section` | Preview jumps to this URL hash when the section is selected. |
+| `data-edit-group="Top banner"` | any ancestor | Box heading inside the form. |
+
+Rules of thumb
+- Put `data-edit="text"` on an element that holds **only** that text. Wrap mixed content in a `<span>`.
+- Lists can't be nested, and the last item can't be removed (it is the template for new ones).
+- The editor serializes the page with the browser's HTML serializer. Boolean attributes become
+  `attr=""` and `&` in text becomes `&amp;`. Write pages that way to keep diffs clean.
+
+## Development
+
+```bash
+npm install
+npm run dev        # edit the repo checkout directly (../)
+npm start          # behave like the owner's install (downloads from GitHub into app data)
+npm run dist       # macOS .dmg (arm64 + x64) and Windows .exe into dist/
+```
+
+`npm run fetch:git` (also run before dev/start/dist) downloads the portable git builds for darwin-arm64, darwin-x64 and win32-x64 into `vendor-git/`. Downloads are checksum-verified against dugite's manifest. Git Credential Manager and git-lfs are removed. Each installer gets its platform's copy as `resources/git`.
+
+Test hooks, which only work when the app is not packaged:
+- `RAAA_GITHUB_API=<url>` points the app at a mock GitHub API.
+- `RAAA_TEST_PICK=<file>` skips the photo picker dialog.
+- `RAAA_GIT_REMOTE=<path or url>` makes SSH mode use another git remote, such as a local bare repo.
+
+macOS builds are unsigned: the owner must right-click > Open the first time.

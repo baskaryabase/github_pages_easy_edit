@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: data:; frame-src file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'">
+<title>RAAA Site Editor</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="title">RAAA Site Editor</div>
+  <div id="status" class="status"></div>
+  <div class="spacer"></div>
+  <button id="btn-site" class="ghost">View live website</button>
+  <button id="btn-download" class="ghost">Download latest</button>
+  <button id="btn-settings" class="ghost">Settings</button>
+  <button id="btn-publish" class="primary">Publish to website</button>
+</header>
+<div class="layout" id="layout">
+  <nav class="sidebar">
+    <div class="side-title side-head"><span>Explorer</span><button id="btn-new" class="small" title="Create a new HTML, CSS or JavaScript file">+ New file</button></div>
+    <div id="files"></div>
+    <div class="side-title" id="sections-title">Sections</div>
+    <div id="sections"></div>
+  </nav>
+  <main class="editor">
+    <div class="tabs">
+      <button id="tab-form" class="tab active">Easy edit</button>
+      <button id="tab-code" class="tab">Raw code</button>
+      <span class="spacer"></span>
+      <span id="file-name" class="file-name"></span>
+      <button id="btn-rename" class="small ghost" title="Rename or move this file">Rename…</button>
+      <button id="btn-delete" class="small ghost danger" title="Delete this file">Delete</button>
+    </div>
+    <div id="form" class="form"></div>
+    <div id="code" class="code hidden"></div>
+  </main>
+  <section class="preview">
+    <div class="preview-bar">Preview <span class="hint">– this is how the page will look after publishing</span></div>
+    <iframe id="preview" title="Website preview"></iframe>
+  </section>
+</div>
+
+<div id="empty" class="empty hidden">
+  <div>
+    <h2>Welcome</h2>
+    <p>Connect to GitHub in <b>Settings</b>, then click <b>Download latest</b> to load the website.</p>
+  </div>
+</div>
+
+<dialog id="settings">
+  <form id="settings-form" method="dialog">
+    <h2>GitHub connection</h2>
+    <p class="muted">The website is stored on GitHub. The editor needs permission to change it: an access token or an SSH key.</p>
+    <label>Owner<input name="owner" required></label>
+    <label>Repository<input name="repo" required></label>
+    <label>Branch<input name="branch" required></label>
+    <div class="label-like">Connect with</div>
+    <div class="segmented">
+      <label><input type="radio" name="method" value="token" checked> Access token</label>
+      <label><input type="radio" name="method" value="ssh"> SSH key</label>
+    </div>
+    <div id="auth-token">
+      <label>Token <span class="muted" id="token-hint"></span><input name="token" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+      <p class="muted small">
+        Create a <b>fine-grained token</b>: Repository access → only this repository; Permissions → <b>Contents: Read and write</b>.
+        <a href="#" id="token-help">Open GitHub token page</a>
+      </p>
+    </div>
+    <div id="auth-ssh" class="hidden">
+      <p class="muted small" id="ssh-none">The app creates a key just for this computer. You add its public part to the repository on GitHub once.</p>
+      <div id="ssh-key-box" class="hidden">
+        <div class="label-like">Public key</div>
+        <textarea id="ssh-public" class="mono" rows="3" readonly></textarea>
+        <ol class="muted small steps">
+          <li><a href="#" id="ssh-copy">Copy the public key</a></li>
+          <li><a href="#" id="deploy-keys">Open the repository’s Deploy keys page</a> on GitHub → <b>Add deploy key</b></li>
+          <li>Paste it, give it a title (e.g. “Site editor – office PC”), tick <b>Allow write access</b>, then <b>Add key</b></li>
+          <li>Come back here and click <b>Test &amp; save</b></li>
+        </ol>
+      </div>
+      <button type="button" id="ssh-generate" class="small">Create SSH key</button>
+    </div>
+    <div id="settings-error" class="error"></div>
+    <div class="row">
+      <button type="button" id="settings-cancel" class="ghost">Cancel</button>
+      <button type="submit" class="primary" id="settings-save">Test &amp; save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="new-file">
+  <form id="new-form" method="dialog">
+    <h2>New file</h2>
+    <label>Type
+      <select name="type">
+        <option value="html">HTML page</option>
+        <option value="css">CSS stylesheet</option>
+        <option value="js">JavaScript</option>
+      </select>
+    </label>
+    <label>Folder<select name="folder"></select></label>
+    <label>Name<input name="filename" placeholder="e.g. careers" autocomplete="off"></label>
+    <label class="check" id="new-layout-row"><input type="checkbox" name="layout" checked> Copy the site header &amp; footer from index.html</label>
+    <p id="new-path" class="small mono"></p>
+    <p id="new-hint" class="muted small"></p>
+    <div id="new-error" class="error"></div>
+    <div class="row">
+      <button type="button" id="new-cancel" class="ghost">Cancel</button>
+      <button type="submit" class="primary">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="rename-file">
+  <form id="rename-form" method="dialog">
+    <h2>Rename file</h2>
+    <label>New name (folder/name)<input name="to" autocomplete="off" class="mono"></label>
+    <p id="rename-warn" class="muted small"></p>
+    <div id="rename-error" class="error"></div>
+    <div class="row">
+      <button type="button" id="rename-cancel" class="ghost">Cancel</button>
+      <button type="submit" class="primary">Rename</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast hidden"></div>
+<div id="busy" class="busy hidden"><div class="spinner"></div><div id="busy-text"></div></div>
+
+<script src="vendor/codemirror.js"></script>
+<script src="fields.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
