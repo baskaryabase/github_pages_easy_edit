@@ -74,7 +74,7 @@ function formChanged() { setText(Fields.serialize(doc, text)); }
 async function flush() {
   clearTimeout(saveTimer);
   saveTimer = null;
-  try { await call('writeFile', file, text); refreshPreview(); } catch (e) { toast('Could not save: ' + e.message, true); }
+  try { await call('writeFile', file, text); refreshPreview(); scheduleChanges(); } catch (e) { toast('Could not save: ' + e.message, true); }
 }
 
 let previewKey = null;
@@ -246,28 +246,34 @@ function buildTree(paths) {
   }
   return root;
 }
-function renderTree(node, prefix, depth) {
+// opts.open: Set of expanded folder keys; opts.rerender(); opts.fileButton(f, pad) -> element.
+function renderTree(node, prefix, depth, opts = explorerTree) {
   const out = [];
   const pad = { style: `padding-left:${10 + depth * 14}px` };
   for (const [name, child] of [...node.dirs].sort(([a], [b]) => a.localeCompare(b))) {
     const key = prefix + name + '/';
-    const open = expanded.has(key);
-    out.push(h('button', { class: 'nav-btn tree-dir', ...pad, title: key, onclick: () => { open ? expanded.delete(key) : expanded.add(key); renderSidebar(); } },
+    const open = opts.open.has(key);
+    out.push(h('button', { class: 'nav-btn tree-dir' + (opts.dirClass ? opts.dirClass(key) : ''), ...pad, title: key, onclick: () => { open ? opts.open.delete(key) : opts.open.add(key); opts.rerender(); } },
       h('span', { class: 'twisty' }, open ? '▾' : '▸'), h('span', { class: 'ficon' }, '📁'), name));
-    if (open) out.push(...renderTree(child, key, depth + 1));
+    if (open) out.push(...renderTree(child, key, depth + 1, opts));
   }
   // index.html first, then alphabetical
   const filesSorted = node.files.sort((a, b) => (a === 'index.html' ? -1 : b === 'index.html' ? 1 : a.localeCompare(b)));
-  for (const f of filesSorted) {
+  for (const f of filesSorted) out.push(opts.fileButton(f, pad));
+  return out;
+}
+const explorerTree = {
+  open: expanded,
+  rerender: () => renderSidebar(),
+  fileButton: (f, pad) => {
     const openable = isText(f) || isImage(f);
-    out.push(h('button', {
+    return h('button', {
       class: 'nav-btn tree-file' + (f === file ? ' active' : '') + (openable ? '' : ' muted-file'),
       ...pad, title: openable ? f : `${f} – cannot be edited in the app`, disabled: !openable,
       onclick: () => (isImage(f) ? openImage(f) : openFile(f)),
-    }, h('span', { class: 'twisty' }), h('span', { class: 'ficon' }, fileIcon(f)), f.split('/').pop()));
-  }
-  return out;
-}
+    }, h('span', { class: 'twisty' }), h('span', { class: 'ficon' }, fileIcon(f)), f.split('/').pop());
+  },
+};
 
 function renderSidebar() {
   $('files').replaceChildren(...renderTree(buildTree(files), '', 0));
@@ -300,6 +306,7 @@ function revealInTree(f) {
 
 async function openFile(f) {
   if (saveTimer) await flush();
+  hideDiff();
   file = f;
   text = await call('readFile', f);
   doc = isHtml(f) ? Fields.parse(text) : null;
@@ -317,6 +324,7 @@ async function openFile(f) {
 // Images are view-only; they are replaced through "Change photo…" on a page.
 async function openImage(f) {
   if (saveTimer) await flush();
+  hideDiff();
   file = f; doc = null; text = '';
   revealInTree(f);
   $('file-name').textContent = f;
@@ -375,6 +383,7 @@ $('new-form').addEventListener('submit', async (e) => {
     const rel = await call('createFile', newPath(), { copyLayout: e.target.type.value === 'html' && e.target.layout.checked });
     $('new-file').close();
     state.dirty = true; renderStatus();
+    scheduleChanges();
     files = await call('listFiles');
     if (isHtml(rel)) mode = 'form';
     await openFile(rel);
@@ -400,6 +409,7 @@ const refsNote = (refs, verb) => refs.length
 async function afterFileGone(open) {
   files = await call('listFiles');
   state.dirty = true; renderStatus();
+  scheduleChanges();
   if (open) return (isImage(open) ? openImage(open) : openFile(open));
   file = null; cm && cm.destroy(); cm = null;
   await openFile(lastPage && files.includes(lastPage) ? lastPage : 'index.html');
@@ -447,6 +457,7 @@ $('btn-delete').onclick = async () => {
 
 // ---------- load ----------
 async function reload() {
+  remote = null; if (side === 'all') loadRemote();
   state = await call('state');
   $('empty').classList.toggle('hidden', state.hasWorkspace);
   renderStatus();
@@ -455,6 +466,7 @@ async function reload() {
   const keep = files.includes(file) && isText(file) ? file : files.find((f) => f === 'index.html') || files.find(isHtml) || files.find(isText);
   cm && cm.destroy(); cm = null;
   if (keep) await openFile(keep);
+  await refreshChanges();
 }
 
 // ---------- settings ----------
@@ -481,13 +493,36 @@ function openSettings(force = false) {
   $('settings').showModal();
 }
 $('settings').addEventListener('cancel', (e) => { if (!state.hasToken && !state.hasWorkspace) e.preventDefault(); });
-$('settings-cancel').onclick = () => $('settings').close();
+$('settings-cancel').onclick = () => { hidePrivateKey(); $('settings').close(); };
 $('token-help').onclick = (e) => { e.preventDefault(); window.api.openTokenHelp(); };
 for (const r of document.querySelectorAll('#settings-form [name=method]')) r.addEventListener('change', () => { $('settings-error').textContent = ''; renderAuth(); });
 $('ssh-generate').onclick = async () => {
   if (state.sshPublicKey && !confirm('Create a new SSH key?\n\nThe current key stops working in this app. You will need to add the new public key on GitHub (and can delete the old deploy key there).')) return;
-  try { state.sshPublicKey = await call('generateSshKey'); renderAuth(); $('ssh-public').select(); } catch (e) { $('settings-error').textContent = e.message; }
+  try { state.sshPublicKey = await call('generateSshKey'); hidePrivateKey(); renderAuth(); $('ssh-public').select(); } catch (e) { $('settings-error').textContent = e.message; }
 };
+function hidePrivateKey() {
+  $('ssh-key-note').textContent = '';
+  $('ssh-private').value = '';
+  $('ssh-private-box').classList.add('hidden');
+  $('ssh-show').textContent = 'Show private key';
+}
+$('ssh-show').onclick = async () => {
+  if (!$('ssh-private-box').classList.contains('hidden')) return hidePrivateKey();
+  if (!confirm('Show the private key?\n\nAnyone who sees or copies it can change the website. Only show it on a screen nobody else can see.')) return;
+  try {
+    $('ssh-private').value = await call('sshPrivateKey');
+    $('ssh-private-box').classList.remove('hidden');
+    $('ssh-show').textContent = 'Hide private key';
+  } catch (e) { $('settings-error').textContent = e.message; }
+};
+$('ssh-private-copy').onclick = () => navigator.clipboard.writeText($('ssh-private').value).then(() => { $('ssh-key-note').textContent = 'Private key copied. Paste it only somewhere safe.'; });
+$('ssh-export').onclick = async () => {
+  try {
+    const r = await call('exportSshKey');
+    if (r) $('ssh-key-note').textContent = `Saved ${r.privatePath} (private key) and ${r.publicPath.split(/[\\/]/).pop()} (public key).`;
+  } catch (e) { $('settings-error').textContent = e.message; }
+};
+$('settings').addEventListener('close', hidePrivateKey); // Esc; buttons also hide it directly
 $('ssh-copy').onclick = (e) => { e.preventDefault(); navigator.clipboard.writeText(state.sshPublicKey).then(() => toast('Public key copied.')); };
 $('deploy-keys').onclick = (e) => { e.preventDefault(); const f = $('settings-form'); window.api.openDeployKeys(f.owner.value.trim(), f.repo.value.trim()); };
 $('settings-form').addEventListener('submit', async (e) => {
@@ -497,6 +532,7 @@ $('settings-form').addEventListener('submit', async (e) => {
   $('settings-save').disabled = true;
   try {
     await call('saveSettings', { owner: f.owner.value, repo: f.repo.value, branch: f.branch.value, method: f.method.value, token: f.token.value });
+    hidePrivateKey();
     $('settings').close();
     state = await call('state');
     toast('Connected to GitHub.');
@@ -505,6 +541,72 @@ $('settings-form').addEventListener('submit', async (e) => {
     $('settings-error').textContent = err.message;
   } finally { $('settings-save').disabled = false; }
 });
+
+// ---------- all files on GitHub (view only) ----------
+let remote = null;            // { commitSha, files: [{ path, sha, site }] }
+let remotePath = null;        // file shown in the viewer
+const remoteOpen = new Set();
+const remoteTree = {
+  open: remoteOpen,
+  rerender: () => renderRemote(),
+  dirClass: (key) => (remote.files.some((f) => f.path.startsWith(key) && f.site) ? '' : ' offsite'),
+  fileButton: (f, pad) => {
+    const info = remote.files.find((x) => x.path === f);
+    return h('button', {
+      class: 'nav-btn tree-file' + (f === remotePath ? ' active' : '') + (info.site ? '' : ' offsite'),
+      ...pad, title: info.site ? f : `${f} – not part of the website; the editor never downloads or publishes it`,
+      onclick: () => showRemote(f),
+    }, h('span', { class: 'twisty' }), h('span', { class: 'ficon' }, fileIcon(f)), f.split('/').pop());
+  },
+};
+
+async function loadRemote() {
+  if (!state.hasToken) { $('all-note').textContent = 'Connect to GitHub in Settings to see the files there.'; return; }
+  $('all-note').textContent = 'Reading the file list from GitHub…';
+  try { remote = await call('remoteTree'); } catch (e) { $('all-note').textContent = 'Could not read GitHub: ' + e.message; return; }
+  renderRemote();
+}
+function renderRemote() {
+  if (!remote) return;
+  const n = remote.files.length, other = remote.files.filter((f) => !f.site).length;
+  $('all-note').textContent = `${n} files at ${remote.commitSha.slice(0, 7)}. ${other ? `${other} in grey are not part of the website (editor, settings). ` : ''}View only.`;
+  $('all-files').replaceChildren(...renderTree(buildTree(remote.files.map((f) => f.path)), '', 0, remoteTree));
+}
+$('all-refresh').onclick = () => loadRemote();
+
+async function showRemote(p) {
+  const info = remote.files.find((x) => x.path === p);
+  if (saveTimer) await flush();
+  diffPath = null;
+  remotePath = p;
+  renderRemote();
+  document.querySelector('.tabs').classList.add('hidden');
+  $('form').classList.add('hidden');
+  $('code').classList.add('hidden');
+  $('diff').classList.remove('hidden');
+  $('layout').classList.add('wide');
+  $('diff-title').textContent = `${p} · on GitHub (view only)`;
+  const editable = info.site && files.includes(p) && (isText(p) || isImage(p));
+  $('diff-open').classList.toggle('hidden', !editable);
+  $('diff-open').disabled = false;
+  $('diff-open').textContent = 'Edit in Explorer';
+  $('diff-open').onclick = () => { setSide('explorer'); isImage(p) ? openImage(p) : openFile(p); };
+  const body = $('diff-body');
+  body.replaceChildren(h('p', { class: 'muted small viewer-info' }, 'Loading…'));
+  if (diffView) { diffView.destroy(); diffView = null; }
+  let r;
+  try { r = await call('remoteRead', p, info.sha); } catch (e) { body.replaceChildren(h('p', { class: 'error viewer-info' }, 'Could not read the file: ' + e.message)); return; }
+  if (remotePath !== p) return;
+  const size = r.size > 1024 ? `${Math.round(r.size / 1024)} KB` : `${r.size} bytes`;
+  if (r.kind === 'image') { body.replaceChildren(h('img', { class: 'viewer-img', src: r.url, alt: '' }), h('p', { class: 'muted small viewer-info' }, size)); return; }
+  if (r.kind === 'binary') { body.replaceChildren(h('p', { class: 'muted viewer-info' }, `Binary or very large file (${size}). It can't be shown here.`)); return; }
+  body.replaceChildren();
+  const lang = isHtml(p) ? CM.html() : /\.(js|json|mjs|cjs)$/i.test(p) ? CM.javascript() : /\.css$/i.test(p) ? CM.css() : [];
+  diffView = new CM.EditorView({
+    parent: body,
+    state: CM.EditorState.create({ doc: r.text, extensions: [CM.basicSetup, CM.EditorState.readOnly.of(true), CM.EditorView.editable.of(false), CM.EditorView.lineWrapping, lang] }),
+  });
+}
 
 // ---------- actions ----------
 async function download(skipConfirm = false) {
@@ -516,21 +618,162 @@ async function download(skipConfirm = false) {
   } catch (e) { toast('Download failed: ' + e.message, true); }
 }
 
-async function publish() {
+// paths: only these files (default: all changes). Returns true when something was pushed or nothing was left.
+async function publish({ paths, message } = {}) {
   if (saveTimer) await flush();
-  if (!confirm('Publish your changes to the live website?')) return;
-  const run = (force) => busy('Publishing…', () => call('publish', { force }));
+  const what = paths ? `${paths.length} file(s)` : 'your changes';
+  if (!confirm(`Publish ${what} to the live website?`)) return false;
+  const run = (force) => busy('Publishing…', () => call('publish', { force, paths, message }));
   try {
     let r;
     try { r = await run(false); } catch (e) {
       if (e.status !== 'conflict') throw e;
-      if (!confirm(e.message + '\n\nPublish anyway? This replaces those changes with yours.')) return;
+      if (!confirm(e.message + '\n\nPublish anyway? This replaces those changes with yours.')) return false;
       r = await run(true);
     }
     state = await call('state');
     renderStatus();
+    await refreshChanges();
+    if (r.changed.length) { remote = null; if (side === 'all') loadRemote(); }
     toast(r.changed.length ? `Published ${r.changed.length - r.deleted.length} file(s)${r.deleted.length ? `, removed ${r.deleted.length}` : ''}! The website updates in about 1–2 minutes.` : 'Nothing to publish – the website is already up to date.', false, 7000);
-  } catch (e) { toast('Publish failed: ' + e.message, true); }
+    return true;
+  } catch (e) { toast('Publish failed: ' + e.message, true); return false; }
+}
+
+// ---------- changes (since the last download / publish) ----------
+let side = 'explorer';
+let changes = [];
+let synced = false;
+const unticked = new Set();   // changed files left out of the next commit (new changes start ticked)
+let diffPath = null;
+let diffView = null;
+let changesTimer = null;
+const BADGE = { modified: 'M', added: 'A', deleted: 'D' };
+const STATUS_TEXT = { modified: 'changed', added: 'new file', deleted: 'deleted' };
+const ticked = () => changes.filter((c) => !unticked.has(c.path));
+
+function scheduleChanges() { clearTimeout(changesTimer); changesTimer = setTimeout(refreshChanges, 300); }
+async function refreshChanges() {
+  clearTimeout(changesTimer);
+  try { ({ changes, synced } = await call('listChanges')); } catch (e) { changes = []; synced = false; }
+  for (const p of [...unticked]) if (!changes.some((c) => c.path === p)) unticked.delete(p);
+  renderChanges();
+  if (diffPath) {
+    if (!changes.some((c) => c.path === diffPath)) closeDiff();
+    else if (side === 'changes') showDiff(diffPath); // file may have changed again
+  }
+}
+
+function renderChanges() {
+  const n = changes.length;
+  $('changes-count').textContent = n;
+  $('changes-count').classList.toggle('hidden', !n);
+  $('changes-title').textContent = n ? `Changes (${n})` : 'Changes';
+  const k = ticked().length;
+  const all = $('changes-all');
+  all.checked = n > 0 && k === n;
+  all.indeterminate = k > 0 && k < n;
+  all.disabled = !n;
+  $('btn-commit').textContent = k ? `Commit & push ${k} file${k > 1 ? 's' : ''}` : 'Commit & push';
+  $('btn-commit').disabled = !k || !synced;
+  $('changes-note').textContent = !synced ? 'Download the website first. Changes are tracked from the last download.'
+    : !n ? 'No changes. Everything matches the website.' : 'Click a file to see what changed. Untick files to leave them for later.';
+  $('changes-list').replaceChildren(...changes.map((c) => {
+    const slash = c.path.lastIndexOf('/');
+    return h('div', { class: `change ${c.status}${c.path === diffPath ? ' active' : ''}`, title: `${c.path} – ${STATUS_TEXT[c.status]}` },
+      h('input', { type: 'checkbox', checked: !unticked.has(c.path), onchange: (e) => { e.target.checked ? unticked.delete(c.path) : unticked.add(c.path); renderChanges(); } }),
+      h('button', { class: 'cname', onclick: () => showDiff(c.path) },
+        h('bdi', {}, slash >= 0 ? h('span', { class: 'dir' }, c.path.slice(0, slash + 1)) : '', c.path.slice(slash + 1))),
+      h('span', { class: `badge ${c.status}` }, BADGE[c.status]));
+  }));
+}
+
+function setSide(which) {
+  const leaving = side;
+  side = which;
+  for (const k of ['explorer', 'changes', 'all']) {
+    $('side-' + k).classList.toggle('active', which === k);
+    $('pane-' + k).classList.toggle('hidden', which !== k);
+  }
+  if ((leaving === 'changes' && diffPath) || (leaving === 'all' && remotePath)) closeDiff();
+  if (which === 'changes') refreshChanges();
+  if (which === 'all' && !remote) loadRemote();
+}
+$('side-explorer').onclick = () => setSide('explorer');
+$('side-all').onclick = () => setSide('all');
+$('side-changes').onclick = async () => { if (saveTimer) await flush(); setSide('changes'); };
+$('changes-refresh').onclick = () => refreshChanges();
+$('changes-all').onchange = (e) => { unticked.clear(); if (!e.target.checked) for (const c of changes) unticked.add(c.path); renderChanges(); };
+$('btn-commit').onclick = async () => {
+  const paths = ticked().map((c) => c.path);
+  if (!paths.length) return;
+  if (!state.hasToken) return openSettings(true);
+  if (await publish({ paths, message: $('commit-msg').value })) $('commit-msg').value = '';
+};
+
+// Diff view replaces the editor; the preview keeps showing the current page.
+function hideDiff() {
+  diffPath = null;
+  remotePath = null;
+  if (diffView) { diffView.destroy(); diffView = null; }
+  $('diff').classList.add('hidden');
+  document.querySelector('.tabs').classList.remove('hidden');
+  if (side === 'changes') renderChanges();
+  if (side === 'all') renderRemote();
+}
+// Back to editing whatever was open before.
+function closeDiff() {
+  hideDiff();
+  if (!file) return;
+  if (isImage(file)) openImage(file); else setMode(isHtml(file) ? mode : 'code');
+}
+
+async function showDiff(p) {
+  const c = changes.find((x) => x.path === p);
+  if (!c) return;
+  if (saveTimer) await flush();
+  const first = diffPath !== p;
+  diffPath = p;
+  renderChanges();
+  document.querySelector('.tabs').classList.add('hidden');
+  $('form').classList.add('hidden');
+  $('code').classList.add('hidden');
+  $('diff').classList.remove('hidden');
+  $('layout').classList.add('wide');
+  $('diff-title').textContent = `${p} · ${STATUS_TEXT[c.status]}`;
+  $('diff-open').classList.remove('hidden');
+  $('diff-open').textContent = 'Open file';
+  $('diff-open').disabled = c.status === 'deleted' || !(isText(p) || isImage(p));
+  $('diff-open').onclick = () => { setSide('explorer'); isImage(p) ? openImage(p) : openFile(p); };
+  const body = $('diff-body');
+  if (first) body.replaceChildren(h('p', { class: 'muted small changes-note' }, 'Loading…'));
+  let d;
+  try { d = await call('diffChange', p); } catch (e) {
+    body.replaceChildren(h('p', { class: 'error changes-note' }, `Could not load the previous version: ${e.message}`));
+    return;
+  }
+  if (diffPath !== p) return; // another file was clicked meanwhile
+  if (diffView) { diffView.destroy(); diffView = null; }
+  if (d.image) {
+    const fig = (label, src) => h('figure', {}, h('figcaption', {}, label), src ? h('img', { src, alt: '' }) : h('div', { class: 'none' }, 'none'));
+    body.replaceChildren(h('div', { class: 'diff-images' }, fig('On the website', d.before), fig('Your version', d.after)));
+    return;
+  }
+  body.replaceChildren();
+  diffView = new CM.EditorView({
+    parent: body,
+    state: CM.EditorState.create({
+      doc: d.after ?? '',
+      extensions: [
+        CM.basicSetup,
+        CM.EditorState.readOnly.of(true),
+        CM.EditorView.editable.of(false),
+        CM.EditorView.lineWrapping,
+        isHtml(p) ? CM.html() : /\.js$/i.test(p) ? CM.javascript() : CM.css(),
+        CM.unifiedMergeView({ original: d.before ?? '', mergeControls: false, gutter: true, collapseUnchanged: { margin: 3, minSize: 6 } }),
+      ],
+    }),
+  });
 }
 
 $('btn-settings').onclick = () => openSettings();

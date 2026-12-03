@@ -90,6 +90,7 @@
     "@codemirror/lang-css": "^6.3.1",
     "@codemirror/lang-html": "^6.4.12",
     "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/merge": "6.12.3",
     "codemirror": "^6.0.2",
     "electron": "45.5.0",
     "electron-builder": "26.18.0",

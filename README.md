@@ -13,13 +13,19 @@ There is no CMS server, database or build step: **the HTML files are the content
 - **Easy edit** tab: forms generated from `data-edit` markers in the page (below).
 - **Raw code** tab: CodeMirror editor for any `.html` / `.css` / `.js` file. Edits the same file, so both tabs stay in sync.
 - **Preview**: the page as it will look after publishing.
-- **Publish**: pushes changed files as one commit. Warns if a file was changed on GitHub since the last download.
+- **Publish**: pushes all changed files as one commit. Warns if a file was changed on GitHub since the last download.
+- **All files** (sidebar): every file in the GitHub branch, including `editor/`, `.github/` and `.claude/`. Files that are not part of the website are shown in grey italics. View only: click a file to see its contents (text or image). Website files have an **Edit in Explorer** button.
+- **Changes** (sidebar, next to Explorer): files changed, added or deleted since the last download or publish (only what Publish would send).
+  - Click a file to see a diff against the version on GitHub. Photos are shown before and after.
+  - Untick files to leave them for later, type a message and click **Commit & push**. Only the ticked files are committed, on top of the current GitHub branch.
+  - Files someone else changed on GitHub are kept as they are. If both of you changed the same file, you get the "Publish anyway?" prompt.
 - **Settings → Connect with** (secrets are stored encrypted with the OS keychain):
   - **Access token**: fine-grained token with "Contents: Read and write" on this repo only. Uses the GitHub REST API.
   - **SSH key**: the app creates an ed25519 key and shows the public key, with steps to add it as a **deploy key** with **Allow write access** (repo Settings → Deploy keys). The key is limited to this one repo and never expires.
     - Uses a git bundled in the app (dugite-native), so nothing needs installing. GitHub's host keys are pinned, and your own git config and `~/.ssh/config` are ignored.
     - Commits are authored as `RAAA Site Editor <site-editor@localhost>`.
     - The private key is written to a temporary user-only file during each git operation and deleted afterwards.
+    - **Export keys…** saves the pair as OpenSSH files (`name`, readable only by you, and `name.pub`), for use with `ssh`/`git` elsewhere. **Show private key** displays it after a warning; it is hidden again when Settings closes.
 - Photos are shrunk to max 1600px. Only images referenced by a page/stylesheet are published.
 - Everything in the repo except `editor/` and dotfiles (`.github/` …) is synced.
 
@@ -63,6 +69,7 @@ npm run dist       # macOS .dmg (arm64 + x64) and Windows .exe into dist/
 Test hooks, which only work when the app is not packaged:
 - `RAAA_GITHUB_API=<url>` points the app at a mock GitHub API.
 - `RAAA_TEST_PICK=<file>` skips the photo picker dialog.
+- `RAAA_TEST_SAVE=<file>` skips the save dialog when exporting the SSH key.
 - `RAAA_GIT_REMOTE=<path or url>` makes SSH mode use another git remote, such as a local bare repo.
 
 macOS builds are unsigned: the owner must right-click > Open the first time.

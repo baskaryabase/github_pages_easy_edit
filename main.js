@@ -152,6 +152,33 @@ handle('ssh:generate', async () => {
   return publicKey;
 });
 
+// The owner's own key: shown or saved only when they ask for it in Settings.
+handle('ssh:private', async () => {
+  const key = await decrypt(readState().sshKeyEnc);
+  if (!key) throw new Error('No SSH key yet. Create one first.');
+  return key;
+});
+
+// Saves the key pair as OpenSSH files: <name> (private, owner-only) and <name>.pub.
+handle('ssh:export', async () => {
+  const s = readState();
+  const key = await decrypt(s.sshKeyEnc);
+  if (!key || !s.sshPublicKey) throw new Error('No SSH key yet. Create one first.');
+  // Dev only: skip the native dialog so automated tests can export.
+  const r = !app.isPackaged && process.env.RAAA_TEST_SAVE ? { filePath: process.env.RAAA_TEST_SAVE } : await dialog.showSaveDialog(win, {
+    title: 'Export SSH key',
+    buttonLabel: 'Export',
+    defaultPath: path.join(app.getPath('documents'), 'raaa-site-editor'),
+    message: 'Saves the private key with this name, and the public key next to it with ".pub" added.',
+  });
+  if (r.canceled || !r.filePath) return null;
+  const priv = r.filePath.replace(/\.pub$/i, '');
+  fs.writeFileSync(priv, key, { mode: 0o600 });
+  fs.chmodSync(priv, 0o600); // also when overwriting an existing file
+  fs.writeFileSync(priv + '.pub', s.sshPublicKey + '\n');
+  return { privatePath: priv, publicPath: priv + '.pub' };
+});
+
 handle('open:deployKeys', (owner, repo) => shell.openExternal(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/settings/keys/new`));
 
 handle('download', async () => {
@@ -330,24 +357,80 @@ handle('image:pick', async (fromFile = 'index.html') => {
   return path.posix.relative(path.posix.dirname(fromFile), rel);
 });
 
-handle('publish', async ({ force = false, message } = {}) => {
-  const s = readState();
-  const gh = await client(s);
-  const head = await gh.head();
+// Local edits since the last download/publish, compared with the file versions recorded then (no network).
+// Only files Publish would send: pages/code, plus assets some page or stylesheet links to.
+function localChanges(s = readState()) {
   const base = s.baseFiles || {};
-
   const files = walk();
   const assets = referencedAssets(files);
-  const changes = [];
+  const out = [];
   for (const p of files) {
     const isPageOrCode = TEXT.test(p) && !p.startsWith('assets/');
     if (!isPageOrCode && !assets.has(p)) continue;
     const buf = fs.readFileSync(ws(p));
-    if (gitBlobSha(buf) !== head.files[p]) changes.push({ path: p, buf });
+    if (gitBlobSha(buf) !== base[p]) out.push({ path: p, status: base[p] ? 'modified' : 'added', buf });
   }
   // Files downloaded earlier that were renamed or deleted here are removed from the website.
   const local = new Set(files);
-  for (const p of Object.keys(base)) if (!local.has(p) && head.files[p]) changes.push({ path: p, buf: null });
+  for (const p of Object.keys(base)) if (!local.has(p)) out.push({ path: p, status: 'deleted', buf: null });
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+handle('changes:list', () => {
+  const s = readState();
+  if (!s.baseCommitSha) return { synced: false, changes: [] };
+  return { synced: true, baseCommitSha: s.baseCommitSha, changes: localChanges(s).map(({ path: p, status }) => ({ path: p, status, image: IMAGE.test(p) })) };
+});
+
+// Before/after content of one changed file. Text as strings; images as data: URLs.
+handle('changes:diff', async (p) => {
+  const s = readState();
+  const baseSha = (s.baseFiles || {})[p];
+  const before = baseSha ? await (await client(s)).blob(baseSha) : null;
+  const after = fs.existsSync(ws(p)) ? fs.readFileSync(ws(p)) : null;
+  if (IMAGE.test(p) && !/\.svg$/i.test(p)) return { image: true, before: dataUrl(p, before), after: dataUrl(p, after) };
+  return { image: false, before: before ? Buffer.from(before).toString('utf8') : null, after: after ? after.toString('utf8') : null };
+});
+
+function dataUrl(p, buf) {
+  if (!buf) return null;
+  const mime = `image/${path.extname(p).slice(1).toLowerCase().replace('jpg', 'jpeg').replace('ico', 'x-icon')}`;
+  return `data:${mime};base64,${Buffer.from(buf).toString('base64')}`;
+}
+
+// ---------- all files on GitHub (view only) ----------
+// Every file in the branch, including editor/ and dotfiles that the app never downloads.
+handle('remote:tree', async () => {
+  const head = await (await client()).head();
+  return {
+    commitSha: head.commitSha,
+    files: Object.entries(head.files).map(([p, sha]) => ({ path: p, sha, site: isManaged(p) })).sort((a, b) => a.path.localeCompare(b.path)),
+  };
+});
+
+const VIEW_LIMIT = 2 * 1024 * 1024;
+handle('remote:read', async (p, sha) => {
+  const buf = await (await client()).blob(sha);
+  if (IMAGE.test(p) && !/\.svg$/i.test(p)) return { kind: 'image', url: dataUrl(p, buf), size: buf.length };
+  // Treat as text unless it has NUL bytes in the first 8 KB (same heuristic git uses).
+  if (buf.length > VIEW_LIMIT || buf.subarray(0, 8192).includes(0)) return { kind: 'binary', size: buf.length };
+  return { kind: 'text', text: buf.toString('utf8'), size: buf.length };
+});
+
+// Commits local changes on top of the current GitHub branch. paths: only these files (default: all changes).
+// Files changed on GitHub but not here are left as they are on GitHub.
+handle('publish', async ({ force = false, message, paths } = {}) => {
+  const s = readState();
+  if (!s.baseCommitSha) throw new Error('Download the website first.');
+  const gh = await client(s);
+  const head = await gh.head();
+  const base = s.baseFiles || {};
+
+  const pick = paths ? new Set(paths) : null;
+  const changes = localChanges(s)
+    .filter((c) => !pick || pick.has(c.path))
+    // Already identical on GitHub (e.g. someone made the same change there): nothing to send.
+    .filter((c) => (c.buf ? gitBlobSha(c.buf) !== head.files[c.path] : !!head.files[c.path]));
 
   if (!force) {
     const changedRemotely = changes.map((c) => c.path).filter((p) => head.files[p] !== base[p]);
@@ -358,16 +441,23 @@ handle('publish', async ({ force = false, message } = {}) => {
     }
   }
 
+  // Record the published versions; anything not published keeps its old base, so it stays in Changes.
+  const nextBase = { ...base };
+  for (const c of localChanges(s).filter((c) => !pick || pick.has(c.path))) {
+    if (c.buf) nextBase[c.path] = gitBlobSha(c.buf); else delete nextBase[c.path];
+  }
+
   if (!changes.length) {
-    writeState({ dirty: false, baseCommitSha: head.commitSha, baseFiles: managedOf(head.files) });
+    writeState({ baseFiles: nextBase, dirty: localChanges({ ...s, baseFiles: nextBase }).length > 0 });
     return { commitSha: null, changed: [] };
   }
 
   const summary = changes.map((c) => (c.buf ? c.path : `delete ${c.path}`)).join(', ');
-  const commitSha = await gh.commit(head.commitSha, head.treeSha, changes, message || `Update website (${summary})`.slice(0, 200));
-  const after = { ...head.files };
-  for (const c of changes) { if (c.buf) after[c.path] = gitBlobSha(c.buf); else delete after[c.path]; }
-  writeState({ dirty: false, baseCommitSha: commitSha, baseFiles: managedOf(after), lastPublish: new Date().toISOString() });
+  const commitSha = await gh.commit(head.commitSha, head.treeSha, changes, (message && message.trim()) || `Update website (${summary})`.slice(0, 200));
+  writeState({
+    baseCommitSha: commitSha, baseFiles: nextBase, lastPublish: new Date().toISOString(),
+    dirty: localChanges({ ...s, baseFiles: nextBase }).length > 0,
+  });
   return { commitSha, changed: changes.map((c) => c.path), deleted: changes.filter((c) => !c.buf).map((c) => c.path) };
 });
 

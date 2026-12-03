@@ -18,10 +18,29 @@
 </header>
 <div class="layout" id="layout">
   <nav class="sidebar">
-    <div class="side-title side-head"><span>Explorer</span><button id="btn-new" class="small" title="Create a new HTML, CSS or JavaScript file">+ New file</button></div>
-    <div id="files"></div>
-    <div class="side-title" id="sections-title">Sections</div>
-    <div id="sections"></div>
+    <div class="side-switch">
+      <button id="side-explorer" class="active">Explorer</button>
+      <button id="side-changes">Changes <span id="changes-count" class="count hidden"></span></button>
+      <button id="side-all" title="Every file in the GitHub repository (view only)">All files</button>
+    </div>
+    <div id="pane-explorer">
+      <div class="side-title side-head"><span>Files</span><button id="btn-new" class="small" title="Create a new HTML, CSS or JavaScript file">+ New file</button></div>
+      <div id="files"></div>
+      <div class="side-title" id="sections-title">Sections</div>
+      <div id="sections"></div>
+    </div>
+    <div id="pane-all" class="hidden">
+      <div class="side-title side-head"><span>On GitHub</span><button id="all-refresh" class="small ghost" title="Read the file list from GitHub again">↻</button></div>
+      <p id="all-note" class="muted small changes-note"></p>
+      <div id="all-files"></div>
+    </div>
+    <div id="pane-changes" class="hidden">
+      <textarea id="commit-msg" rows="3" placeholder="What did you change? (optional)"></textarea>
+      <button id="btn-commit" class="primary commit-btn">Commit &amp; push</button>
+      <div class="side-title side-head"><label class="check"><input type="checkbox" id="changes-all" checked> <span id="changes-title">Changes</span></label><button id="changes-refresh" class="small ghost" title="Check for changes again">↻</button></div>
+      <div id="changes-list"></div>
+      <p id="changes-note" class="muted small changes-note"></p>
+    </div>
   </nav>
   <main class="editor">
     <div class="tabs">
@@ -34,6 +53,10 @@
     </div>
     <div id="form" class="form"></div>
     <div id="code" class="code hidden"></div>
+    <div id="diff" class="diff hidden">
+      <div class="diff-head"><span id="diff-title" class="mono"></span><span class="spacer"></span><button id="diff-open" class="small ghost">Open file</button></div>
+      <div id="diff-body" class="diff-body"></div>
+    </div>
   </main>
   <section class="preview">
     <div class="preview-bar">Preview <span class="hint">– this is how the page will look after publishing</span></div>
@@ -78,6 +101,16 @@
           <li>Paste it, give it a title (e.g. “Site editor – office PC”), tick <b>Allow write access</b>, then <b>Add key</b></li>
           <li>Come back here and click <b>Test &amp; save</b></li>
         </ol>
+        <div class="key-actions">
+          <button type="button" id="ssh-export" class="small ghost" title="Save the private and public key as files">Export keys…</button>
+          <button type="button" id="ssh-show" class="small ghost">Show private key</button>
+        </div>
+        <p id="ssh-key-note" class="muted small key-note"></p>
+        <div id="ssh-private-box" class="hidden">
+          <div class="label-like">Private key <span class="muted small">– keep it secret. Anyone with it can change the website.</span></div>
+          <textarea id="ssh-private" class="mono" rows="7" readonly></textarea>
+          <div class="key-actions"><button type="button" id="ssh-private-copy" class="small ghost">Copy private key</button></div>
+        </div>
       </div>
       <button type="button" id="ssh-generate" class="small">Create SSH key</button>
     </div>
