@@ -2,3 +2,4 @@ node_modules/
 dist/
 ui/vendor/
 vendor-git/
+.dev-data/

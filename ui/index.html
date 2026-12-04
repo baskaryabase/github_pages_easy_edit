@@ -9,6 +9,7 @@
 <body>
 <header class="topbar">
   <div class="title">RAAA Site Editor</div>
+  <select id="site-select" class="site-select" title="Website being edited"></select>
   <div id="status" class="status"></div>
   <div class="spacer"></div>
   <button id="btn-site" class="ghost">View live website</button>
@@ -73,8 +74,9 @@
 
 <dialog id="settings">
   <form id="settings-form" method="dialog">
-    <h2>GitHub connection</h2>
+    <h2 id="settings-title">GitHub connection</h2>
     <p class="muted">The website is stored on GitHub. The editor needs permission to change it: an access token or an SSH key.</p>
+    <p id="site-locked" class="muted small hidden">To edit another repository or branch, choose <b>+ Add site…</b> in the site list at the top.</p>
     <label>Owner<input name="owner" required></label>
     <label>Repository<input name="repo" required></label>
     <label>Branch<input name="branch" required></label>
@@ -91,9 +93,10 @@
       </p>
     </div>
     <div id="auth-ssh" class="hidden">
-      <p class="muted small" id="ssh-none">The app creates a key just for this computer. You add its public part to the repository on GitHub once.</p>
+      <p class="muted small" id="ssh-none">The app creates a key just for this site on this computer. You add its public part to the repository on GitHub once. Or use a key you already have, for example one added to your GitHub account.</p>
       <div id="ssh-key-box" class="hidden">
         <div class="label-like">Public key</div>
+        <p id="ssh-imported" class="muted small hidden">Key from a file. If this key is already on GitHub (your account’s SSH keys, or this repository’s deploy keys), click <b>Test &amp; save</b>. Otherwise add it as below.</p>
         <textarea id="ssh-public" class="mono" rows="3" readonly></textarea>
         <ol class="muted small steps">
           <li><a href="#" id="ssh-copy">Copy the public key</a></li>
@@ -112,10 +115,14 @@
           <div class="key-actions"><button type="button" id="ssh-private-copy" class="small ghost">Copy private key</button></div>
         </div>
       </div>
-      <button type="button" id="ssh-generate" class="small">Create SSH key</button>
+      <div class="key-actions">
+        <button type="button" id="ssh-generate" class="small">Create SSH key</button>
+        <button type="button" id="ssh-import" class="small ghost" title="Use a private key file you already have">Use existing key file…</button>
+      </div>
     </div>
     <div id="settings-error" class="error"></div>
     <div class="row">
+      <button type="button" id="site-remove" class="ghost danger row-left">Remove site…</button>
       <button type="button" id="settings-cancel" class="ghost">Cancel</button>
       <button type="submit" class="primary" id="settings-save">Test &amp; save</button>
     </div>

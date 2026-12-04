@@ -39,6 +39,41 @@ function generateKey(comment = 'raaa-site-editor') {
   };
 }
 
+// Reads an existing OpenSSH private key file. Returns the key text and its public key line.
+// Keys with a passphrase are refused: git runs without a terminal, so nobody could type it.
+function readPrivateKey(text) {
+  const m = /-----BEGIN OPENSSH PRIVATE KEY-----([\s\S]+?)-----END OPENSSH PRIVATE KEY-----/.exec(text);
+  if (!m) {
+    if (/^\s*(ssh-|ecdsa-|sk-)\S+ [A-Za-z0-9+/=]+/.test(text)) throw new Error('That is a public key. Choose the private key file next to it (the name without ".pub").');
+    if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text)) throw new Error('This key is in an older format. Convert a copy of it with: ssh-keygen -p -f <copy of the key file>, then choose the copy.');
+    throw new Error('That file is not an SSH private key.');
+  }
+  const buf = Buffer.from(m[1].replace(/\s+/g, ''), 'base64');
+  let o = 0;
+  const str = () => {
+    if (o + 4 > buf.length) throw new Error('The SSH key file is damaged.');
+    const n = buf.readUInt32BE(o); o += 4;
+    if (o + n > buf.length) throw new Error('The SSH key file is damaged.');
+    const v = buf.subarray(o, o + n); o += n; return v;
+  };
+  const magic = 'openssh-key-v1\0';
+  if (buf.subarray(0, magic.length).toString('latin1') !== magic) throw new Error('That file is not an SSH private key.');
+  o = magic.length;
+  const cipher = str().toString();
+  str(); str(); // kdf name, kdf options
+  if (buf.readUInt32BE(o) !== 1) throw new Error('Key files with more than one key are not supported.');
+  o += 4;
+  const pubBlob = str();
+  if (cipher !== 'none') throw new Error('This key is protected with a passphrase, which the editor cannot type in. Create a new key in the editor instead, or use a copy of the key without a passphrase.');
+  const priv = str();
+  if (priv.length < 8 || priv.readUInt32BE(0) !== priv.readUInt32BE(4)) throw new Error('The SSH key file is damaged.');
+  const type = pubBlob.subarray(4, 4 + pubBlob.readUInt32BE(0)).toString();
+  return {
+    privateKey: `-----BEGIN OPENSSH PRIVATE KEY-----\n${buf.toString('base64').match(/.{1,70}/g).join('\n')}\n-----END OPENSSH PRIVATE KEY-----\n`,
+    publicKey: `${type} ${pubBlob.toString('base64')} site-editor`,
+  };
+}
+
 // ---------- git over ssh ----------
 const slash = (p) => p.replace(/\\/g, '/');
 
@@ -175,4 +210,4 @@ function friendly(msg) {
   return msg.split('\n').filter((l) => l && !/^hint:/.test(l)).slice(-2).join(' ');
 }
 
-module.exports = { GitSsh, generateKey };
+module.exports = { GitSsh, generateKey, readPrivateKey };

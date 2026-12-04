@@ -8,34 +8,74 @@ process.env.LOCAL_GIT_DIRECTORY = app.isPackaged
   ? path.join(process.resourcesPath, 'git')
   : path.join(__dirname, 'vendor-git', `${process.platform}-${process.arch}`);
 const { GitHub, gitBlobSha, isManaged } = require('./src/github');
-const { GitSsh, generateKey } = require('./src/gitssh');
+const { GitSsh, generateKey, readPrivateKey } = require('./src/gitssh');
 
-const DEFAULTS = { owner: 'raaarubber', repo: 'raaarubber.github.io', branch: 'main' };
+const NEW_SITE = { owner: '', repo: '', branch: 'main', method: 'token' };
 const MAX_IMAGE_PX = 1600;
 const EDITABLE = /\.(html?|css|js)$/i;         // files that can be opened in the code editor
 const TEXT = /\.(html?|css|js|json|txt|xml|svg|md)$/i;
 const IMAGE = /\.(png|jpe?g|webp|gif|svg|ico|avif)$/i;
 
-// Dev only: `npm run dev` edits this repo checkout directly.
-const wsArg = !app.isPackaged && process.argv.find((a) => a.startsWith('--workspace='));
-const WORKSPACE = wsArg ? path.resolve(wsArg.split('=')[1]) : path.join(app.getPath('userData'), 'workspace');
+const DATA = app.getPath('userData');
 // Dev only: point at a mock GitHub API for testing.
 const API = !app.isPackaged ? process.env.RAAA_GITHUB_API : undefined;
-const STATE_FILE = path.join(app.getPath('userData'), wsArg ? 'state-dev.json' : 'state.json');
-const GIT_DIR = path.join(app.getPath('userData'), wsArg ? 'git-dev' : 'git');
+const STATE_FILE = path.join(DATA, 'state.json');
+const GIT_DIR = path.join(DATA, 'git');
 // Dev only: use a local repository instead of git@github.com for SSH tests.
 const GIT_REMOTE = !app.isPackaged ? process.env.RAAA_GIT_REMOTE : undefined;
 
 // ---------- persisted state ----------
+// state.json: { currentId, sites: [site] }. A site is one repository + branch with its own
+// connection (token or SSH key), its own local copy (sites/<id>/workspace) and its own sync state.
+// readState()/writeState() work on the current site, so most handlers don't need to know about sites.
+const siteWorkspace = (id) => path.join(DATA, 'sites', id, 'workspace');
+let WORKSPACE = null; // workspace of the current site (null when there is none)
+
+function readAll() {
+  let all;
+  try { all = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { all = {}; }
+  if (all.owner && !all.sites) all = migrateSingleSite(all);
+  return { currentId: all.currentId || null, sites: all.sites || [] };
+}
+function writeAll(all) {
+  fs.mkdirSync(DATA, { recursive: true });
+  fs.writeFileSync(STATE_FILE, JSON.stringify(all, null, 2));
+}
+// Older versions kept one site at the top level of state.json and its files in <userData>/workspace.
+function migrateSingleSite(old) {
+  const site = { ...NEW_SITE, ...old, id: newId(), saved: true };
+  const oldWs = path.join(DATA, 'workspace');
+  if (fs.existsSync(oldWs)) {
+    fs.mkdirSync(path.dirname(siteWorkspace(site.id)), { recursive: true });
+    fs.renameSync(oldWs, siteWorkspace(site.id));
+  }
+  const all = { currentId: site.id, sites: [site] };
+  writeAll(all);
+  return all;
+}
+const newId = () => require('crypto').randomBytes(6).toString('hex');
+const currentSite = (all = readAll()) => all.sites.find((x) => x.id === all.currentId) || null;
+
 function readState() {
-  try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) }; } catch { return { ...DEFAULTS }; }
+  return currentSite() || { ...NEW_SITE };
 }
 function writeState(patch) {
-  const s = { ...readState(), ...patch };
-  fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-  fs.writeFileSync(STATE_FILE, JSON.stringify(s, null, 2));
+  const all = readAll();
+  const s = currentSite(all);
+  if (!s) throw new Error('No site selected.');
+  Object.assign(s, patch);
+  writeAll(all);
   return s;
 }
+function selectSite(id) {
+  const all = readAll();
+  if (id && !all.sites.some((x) => x.id === id)) throw new Error('Unknown site.');
+  all.currentId = id || null;
+  writeAll(all);
+  WORKSPACE = id ? siteWorkspace(id) : null;
+  if (WORKSPACE) fs.mkdirSync(WORKSPACE, { recursive: true });
+}
+const siteName = (s) => `${s.owner}/${s.repo}${s.branch && s.branch !== 'main' ? ` (${s.branch})` : ''}`;
 const decrypt = async (enc) => (enc ? (await safeStorage.decryptStringAsync(Buffer.from(enc, 'base64'))).result : null);
 const encrypt = async (text) => (await safeStorage.encryptStringAsync(text)).toString('base64');
 const getToken = (s) => decrypt(s.tokenEnc);
@@ -55,6 +95,7 @@ async function client(s = readState()) {
 // ---------- workspace helpers ----------
 // Resolve a repo-relative path inside the workspace; refuse anything that escapes it.
 function ws(rel) {
+  if (!WORKSPACE) throw new Error('No site selected. Add one in Settings.');
   const p = path.resolve(WORKSPACE, rel);
   if (p !== WORKSPACE && !p.startsWith(WORKSPACE + path.sep)) throw new Error(`Invalid path: ${rel}`);
   return p;
@@ -104,26 +145,89 @@ function handle(name, fn) {
 }
 
 handle('state', () => {
-  const s = readState();
+  const all = readAll();
+  const s = currentSite(all) || { ...NEW_SITE };
   return {
+    siteId: s.id || null,
+    siteSaved: !!s.saved,
+    sites: all.sites.filter((x) => x.saved).map((x) => ({ id: x.id, name: siteName(x), dirty: !!x.dirty })),
     owner: s.owner, repo: s.repo, branch: s.branch,
     hasToken: connected(s),
     method: s.method || 'token',
     tokenSaved: !!s.tokenEnc,
     sshPublicKey: s.sshPublicKey || '',
+    sshKeySource: s.sshKeySource || (s.sshKeyEnc ? 'created' : null),
     hasWorkspace: walk().some((f) => /\.html?$/i.test(f)),
     dirty: !!s.dirty,
     lastSync: s.lastSync || null,
     lastPublish: s.lastPublish || null,
-    workspaceUrl: pathToFileURL(WORKSPACE + path.sep).href,
-    devWorkspace: !!wsArg,
+    workspaceUrl: WORKSPACE ? pathToFileURL(WORKSPACE + path.sep).href : '',
   };
+});
+
+// ---------- sites ----------
+// A new site is created unsaved, so a key can be made for it before "Test & save".
+// Unsaved sites are dropped when the user cancels, switches away or restarts the app.
+function dropUnsaved(all, keep) {
+  for (const x of all.sites.filter((x) => !x.saved && x.id !== keep)) fs.rmSync(path.join(DATA, 'sites', x.id), { recursive: true, force: true });
+  all.sites = all.sites.filter((x) => x.saved || x.id === keep);
+}
+handle('sites:new', () => {
+  const all = readAll();
+  dropUnsaved(all);
+  const site = { ...NEW_SITE, id: newId(), saved: false, previousId: all.currentId };
+  all.sites.push(site);
+  writeAll(all);
+  selectSite(site.id);
+  return site.id;
+});
+handle('sites:switch', (id) => {
+  const all = readAll();
+  dropUnsaved(all, id);
+  writeAll(all);
+  selectSite(id);
+  return true;
+});
+// Cancel on a new site: forget it and go back to the site that was open before.
+handle('sites:discard', () => {
+  const all = readAll();
+  const s = currentSite(all);
+  if (!s || s.saved) return false;
+  const back = all.sites.find((x) => x.id === s.previousId && x.saved) || all.sites.find((x) => x.saved);
+  dropUnsaved(all);
+  writeAll(all);
+  selectSite(back ? back.id : null);
+  return true;
+});
+// Removes the current site from this computer: its settings, key and local copy (moved to the Trash).
+// Nothing changes on GitHub.
+handle('sites:remove', async () => {
+  const all = readAll();
+  const s = currentSite(all);
+  if (!s) return false;
+  const dir = path.join(DATA, 'sites', s.id);
+  if (fs.existsSync(dir)) {
+    try { await shell.trashItem(dir); } catch { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+  all.sites = all.sites.filter((x) => x.id !== s.id);
+  const next = all.sites.find((x) => x.saved);
+  writeAll(all);
+  selectSite(next ? next.id : null);
+  return true;
 });
 
 handle('settings:save', async ({ owner, repo, branch, method = 'token', token }) => {
   if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Secure storage is not available on this computer.');
   const cur = readState();
+  if (!cur.id) throw new Error('No site selected.');
   const next = { owner: owner.trim(), repo: repo.trim(), branch: (branch || 'main').trim(), method: method === 'ssh' ? 'ssh' : 'token' };
+  if (!next.owner || !next.repo) throw new Error('Enter the owner and the repository.');
+  // The local copy belongs to one repository and branch; another one is a new site.
+  if (cur.saved && (next.owner !== cur.owner || next.repo !== cur.repo || next.branch !== cur.branch)) {
+    throw new Error('To edit another repository or branch, add it as a new site.');
+  }
+  const same = (x) => x.owner.toLowerCase() === next.owner.toLowerCase() && x.repo.toLowerCase() === next.repo.toLowerCase() && x.branch === next.branch;
+  if (readAll().sites.some((x) => x.saved && x.id !== cur.id && same(x))) throw new Error(`${siteName(next)} is already in the site list.`);
   let secret, patch = {};
   if (next.method === 'ssh') {
     secret = await decrypt(cur.sshKeyEnc);
@@ -139,16 +243,36 @@ handle('settings:save', async ({ owner, repo, branch, method = 'token', token })
       ? `This SSH key can read ${info.fullName} but cannot write to it. On GitHub, edit the deploy key and tick "Allow write access".`
       : `This token can read ${info.fullName} but cannot write to it. Give it "Contents: Read and write" permission.`);
   }
-  const repoChanged = next.owner !== cur.owner || next.repo !== cur.repo || next.branch !== cur.branch;
-  writeState({ ...next, ...patch, ...(repoChanged ? { baseCommitSha: null, baseFiles: null } : {}) });
+  writeState({ ...next, ...patch, saved: true, previousId: undefined });
   return info;
 });
 
-// Creates a new SSH key pair. The private key is stored encrypted; the public key is shown to paste into GitHub.
+// Creates a new SSH key pair for the current site. The private key is stored encrypted; the public key is shown to paste into GitHub.
 handle('ssh:generate', async () => {
   if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Secure storage is not available on this computer.');
-  const { privateKey, publicKey } = generateKey('raaa-site-editor');
-  writeState({ sshKeyEnc: await encrypt(privateKey), sshPublicKey: publicKey });
+  const { privateKey, publicKey } = generateKey('site-editor');
+  writeState({ sshKeyEnc: await encrypt(privateKey), sshPublicKey: publicKey, sshKeySource: 'created' });
+  return publicKey;
+});
+
+// Uses an existing private key file for the current site, e.g. a key already added to the
+// user's GitHub account (works for all their repositories) or a deploy key exported earlier.
+handle('ssh:import', async () => {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Secure storage is not available on this computer.');
+  // Dev only: skip the native dialog so automated tests can import.
+  const r = !app.isPackaged && process.env.RAAA_TEST_KEY ? { filePaths: [process.env.RAAA_TEST_KEY] } : await dialog.showOpenDialog(win, {
+    title: 'Use an existing SSH key',
+    buttonLabel: 'Use this key',
+    defaultPath: path.join(app.getPath('home'), '.ssh'),
+    message: 'Choose the private key file (the one without ".pub").',
+    properties: ['openFile', 'showHiddenFiles'],
+  });
+  if (r.canceled || !r.filePaths || !r.filePaths[0]) return null;
+  let file = r.filePaths[0];
+  if (/\.pub$/i.test(file) && fs.existsSync(file.slice(0, -4))) file = file.slice(0, -4);
+  if (fs.statSync(file).size > 64 * 1024) throw new Error('That file is too large to be an SSH private key.');
+  const { privateKey, publicKey } = readPrivateKey(fs.readFileSync(file, 'utf8'));
+  writeState({ sshKeyEnc: await encrypt(privateKey), sshPublicKey: publicKey, sshKeySource: 'imported' });
   return publicKey;
 });
 
@@ -168,7 +292,7 @@ handle('ssh:export', async () => {
   const r = !app.isPackaged && process.env.RAAA_TEST_SAVE ? { filePath: process.env.RAAA_TEST_SAVE } : await dialog.showSaveDialog(win, {
     title: 'Export SSH key',
     buttonLabel: 'Export',
-    defaultPath: path.join(app.getPath('documents'), 'raaa-site-editor'),
+    defaultPath: path.join(app.getPath('documents'), `${(s.repo || 'site').replace(/[^\w.-]+/g, '-')}-editor-key`),
     message: 'Saves the private key with this name, and the public key next to it with ".pub" added.',
   });
   if (r.canceled || !r.filePath) return null;
@@ -467,7 +591,9 @@ handle('open:site', () => {
   const s = readState();
   let host = '';
   try { host = fs.readFileSync(ws('CNAME'), 'utf8').trim(); } catch { /* no custom domain */ }
-  return shell.openExternal(`https://${host || `${s.owner}.github.io`}`);
+  // User/organisation sites (owner.github.io) live at the root; other repositories under /repo/.
+  const userSite = s.repo.toLowerCase() === `${s.owner.toLowerCase()}.github.io`;
+  return shell.openExternal(host ? `https://${host}` : `https://${s.owner.toLowerCase()}.github.io/${userSite ? '' : `${s.repo}/`}`);
 });
 
 handle('open:tokenHelp', () => shell.openExternal('https://github.com/settings/personal-access-tokens/new'));
@@ -489,7 +615,14 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  fs.mkdirSync(WORKSPACE, { recursive: true });
+  // Start on the last site used; unsaved new sites from an interrupted "Add site" are dropped.
+  const all = readAll();
+  const cur = currentSite(all);
+  const lastId = cur && !cur.saved ? cur.previousId : all.currentId;
+  dropUnsaved(all);
+  writeAll(all);
+  const s = all.sites.find((x) => x.id === lastId) || all.sites[0];
+  selectSite(s ? s.id : null);
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

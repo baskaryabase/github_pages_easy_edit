@@ -26,4 +26,9 @@ contextBridge.exposeInMainWorld('api', {
   openDeployKeys: call('open:deployKeys'),
   sshPrivateKey: call('ssh:private'),
   exportSshKey: call('ssh:export'),
+  importSshKey: call('ssh:import'),
+  newSite: call('sites:new'),
+  switchSite: call('sites:switch'),
+  discardSite: call('sites:discard'),
+  removeSite: call('sites:remove'),
 });

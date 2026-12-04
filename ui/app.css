@@ -140,3 +140,6 @@ dialog select{width:100%;font:inherit;padding:7px 9px;border:1px solid #c9d8df;b
 #ssh-private{width:100%;font-size:11px;resize:vertical;white-space:pre;overflow:auto}
 .key-note{margin:-4px 0 8px;word-break:break-all}
 .key-note:empty{display:none}
+.site-select{font:inherit;font-size:13px;font-weight:600;color:var(--deep);padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;max-width:320px}
+.row-left{margin-right:auto}
+input[readonly]{background:#f2f6f8;color:var(--muted)}

@@ -56,7 +56,6 @@ function renderStatus() {
   if (!state.hasWorkspace) { s.textContent = ''; return; }
   s.className = 'status' + (state.dirty ? ' dirty' : '');
   s.textContent = state.dirty ? 'You have changes that are not published yet' : `Up to date · last published ${fmt(state.lastPublish)}`;
-  if (state.devWorkspace) s.textContent += ' · DEV workspace';
 }
 
 // ---------- saving & preview ----------
@@ -457,17 +456,68 @@ $('btn-delete').onclick = async () => {
 
 // ---------- load ----------
 async function reload() {
-  remote = null; if (side === 'all') loadRemote();
+  remote = null; $('all-files').replaceChildren(); $('all-note').textContent = '';
   state = await call('state');
+  renderSites();
+  if (side === 'all') loadRemote();
   $('empty').classList.toggle('hidden', state.hasWorkspace);
   renderStatus();
-  if (!state.hasWorkspace) return;
+  if (!state.hasWorkspace) { files = []; file = null; cm && cm.destroy(); cm = null; changes = []; renderChanges(); return; }
   files = await call('listFiles');
   const keep = files.includes(file) && isText(file) ? file : files.find((f) => f === 'index.html') || files.find(isHtml) || files.find(isText);
   cm && cm.destroy(); cm = null;
   if (keep) await openFile(keep);
   await refreshChanges();
 }
+
+// ---------- sites (one per repository + branch) ----------
+function renderSites() {
+  const sel = $('site-select');
+  const opts = state.sites.map((x) => h('option', { value: x.id }, x.name + (x.dirty ? ' •' : '')));
+  if (!state.siteSaved) opts.push(h('option', { value: state.siteId || '' }, 'New site'));
+  opts.push(h('option', { value: '__new' }, '+ Add site…'));
+  sel.replaceChildren(...opts);
+  sel.value = state.siteId || '';
+  sel.title = 'Website being edited. Sites with unpublished changes are marked •';
+}
+// Leaves the current site: saves pending edits and forgets what was open, since paths belong to that site.
+async function leaveSite() {
+  if (saveTimer) await flush();
+  hideDiff();
+  file = null; unticked.clear(); $('commit-msg').value = '';
+}
+async function switchSite(id) {
+  await leaveSite();
+  try { await call('switchSite', id); } catch (e) { toast(e.message, true); }
+  await reload();
+}
+async function addSite() {
+  await leaveSite();
+  await call('newSite');
+  await reload();
+  openSettings(!state.sites.length);
+}
+$('site-select').onchange = (e) => {
+  const v = e.target.value;
+  if (v === '__new') addSite(); else if (v !== state.siteId) switchSite(v);
+};
+// Cancel while adding a site: forget the half-made site and go back to the previous one.
+async function cancelSettings() {
+  hidePrivateKey();
+  $('settings').close();
+  if (!state.siteSaved) { await call('discardSite'); await reload(); }
+}
+$('site-remove').onclick = async () => {
+  const name = `${state.owner}/${state.repo}`;
+  if (!confirm(`Remove ${name} from this app?\n\nIts settings, its ${state.method === 'ssh' ? 'SSH key' : 'access token'} and the local copy of the website are removed from this computer (the copy goes to the Trash)${state.dirty ? ', including changes that are not published yet' : ''}. If you need the SSH key elsewhere, export it first.\n\nNothing changes on GitHub.`)) return;
+  hidePrivateKey();
+  $('settings').close();
+  await leaveSite();
+  try { await call('removeSite'); } catch (e) { toast(e.message, true); }
+  await reload();
+  toast(`Removed ${name}.`);
+  if (!state.siteId) addSite();
+};
 
 // ---------- settings ----------
 function renderAuth() {
@@ -479,12 +529,17 @@ function renderAuth() {
   $('ssh-key-box').classList.toggle('hidden', !key);
   $('ssh-none').classList.toggle('hidden', !!key);
   $('ssh-public').value = key;
+  $('ssh-imported').classList.toggle('hidden', state.sshKeySource !== 'imported');
   $('ssh-generate').textContent = key ? 'Create a new key instead…' : 'Create SSH key';
   $('ssh-generate').className = key ? 'small ghost' : 'small primary';
 }
 function openSettings(force = false) {
   const f = $('settings-form');
   f.owner.value = state.owner; f.repo.value = state.repo; f.branch.value = state.branch; f.token.value = '';
+  for (const n of ['owner', 'repo', 'branch']) f[n].readOnly = state.siteSaved;
+  $('settings-title').textContent = state.siteSaved ? `${state.owner}/${state.repo}` : 'Add a site';
+  $('site-locked').classList.toggle('hidden', !state.siteSaved);
+  $('site-remove').classList.toggle('hidden', !state.siteSaved);
   f.method.value = state.method;
   renderAuth();
   $('token-hint').textContent = state.tokenSaved ? '(saved – leave empty to keep it)' : '';
@@ -492,13 +547,24 @@ function openSettings(force = false) {
   $('settings-cancel').classList.toggle('hidden', force);
   $('settings').showModal();
 }
-$('settings').addEventListener('cancel', (e) => { if (!state.hasToken && !state.hasWorkspace) e.preventDefault(); });
-$('settings-cancel').onclick = () => { hidePrivateKey(); $('settings').close(); };
+// Esc does what Cancel does, and nothing when Cancel is hidden (first setup).
+$('settings').addEventListener('cancel', (e) => { e.preventDefault(); if (!$('settings-cancel').classList.contains('hidden')) cancelSettings(); });
+$('settings-cancel').onclick = () => cancelSettings();
 $('token-help').onclick = (e) => { e.preventDefault(); window.api.openTokenHelp(); };
 for (const r of document.querySelectorAll('#settings-form [name=method]')) r.addEventListener('change', () => { $('settings-error').textContent = ''; renderAuth(); });
 $('ssh-generate').onclick = async () => {
   if (state.sshPublicKey && !confirm('Create a new SSH key?\n\nThe current key stops working in this app. You will need to add the new public key on GitHub (and can delete the old deploy key there).')) return;
-  try { state.sshPublicKey = await call('generateSshKey'); hidePrivateKey(); renderAuth(); $('ssh-public').select(); } catch (e) { $('settings-error').textContent = e.message; }
+  try { state.sshPublicKey = await call('generateSshKey'); state.sshKeySource = 'created'; hidePrivateKey(); renderAuth(); $('ssh-public').select(); } catch (e) { $('settings-error').textContent = e.message; }
+};
+$('ssh-import').onclick = async () => {
+  if (state.sshPublicKey && !confirm('Use a key file instead of the current key?\n\nThe current key is replaced for this site. Export it first if you still need it.')) return;
+  try {
+    const pub = await call('importSshKey');
+    if (!pub) return;
+    state.sshPublicKey = pub; state.sshKeySource = 'imported';
+    $('settings-error').textContent = '';
+    hidePrivateKey(); renderAuth();
+  } catch (e) { $('settings-error').textContent = e.message; }
 };
 function hidePrivateKey() {
   $('ssh-key-note').textContent = '';
@@ -535,6 +601,7 @@ $('settings-form').addEventListener('submit', async (e) => {
     hidePrivateKey();
     $('settings').close();
     state = await call('state');
+    renderSites();
     toast('Connected to GitHub.');
     if (!state.hasWorkspace) await download(true);
   } catch (err) {
@@ -563,7 +630,11 @@ const remoteTree = {
 async function loadRemote() {
   if (!state.hasToken) { $('all-note').textContent = 'Connect to GitHub in Settings to see the files there.'; return; }
   $('all-note').textContent = 'Reading the file list from GitHub…';
-  try { remote = await call('remoteTree'); } catch (e) { $('all-note').textContent = 'Could not read GitHub: ' + e.message; return; }
+  const site = state.siteId;
+  let r;
+  try { r = await call('remoteTree'); } catch (e) { if (site === state.siteId) $('all-note').textContent = 'Could not read GitHub: ' + e.message; return; }
+  if (site !== state.siteId) return; // switched site meanwhile
+  remote = r;
   renderRemote();
 }
 function renderRemote() {
@@ -782,4 +853,7 @@ $('btn-publish').onclick = () => (state.hasToken ? publish() : openSettings(true
 $('btn-site').onclick = () => window.api.openSite();
 
 // Without a token the editor still works on the local copy; only Download/Publish need GitHub.
-reload().then(() => { if (!state.hasToken) openSettings(!state.hasWorkspace); }).catch((e) => toast(e.message, true));
+reload().then(() => {
+  if (!state.siteId) return addSite();
+  if (!state.hasToken) openSettings(!state.hasWorkspace);
+}).catch((e) => toast(e.message, true));
