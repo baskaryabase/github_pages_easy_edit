@@ -49,6 +49,7 @@
       <p id="changes-note" class="muted small changes-note"></p>
     </div>
   </nav>
+  <div class="splitter" id="split-side" title="Drag to resize. Double-click to reset."></div>
   <main class="editor">
     <div class="tabs">
       <button id="tab-form" class="tab active">Easy edit</button>
@@ -65,9 +66,48 @@
       <div id="diff-body" class="diff-body"></div>
     </div>
   </main>
-  <section class="preview">
+  <div class="splitter" id="split-editor" title="Drag to resize. Double-click to reset."></div>
+  <section class="preview" id="preview-pane">
     <div class="preview-bar" id="preview-bar"><span id="preview-label">Preview <span class="hint">– this is how the page will look after publishing</span></span><span class="spacer"></span><button id="preview-back" class="small ghost hidden">Back to your version</button></div>
-    <iframe id="preview" title="Website preview"></iframe>
+    <div class="preview-tools">
+      <select id="dev-select" title="Screen size of the preview">
+        <option value="fit">Fit to pane</option>
+        <option value="responsive">Responsive</option>
+        <optgroup label="Phones">
+          <option value="375x667">iPhone SE</option>
+          <option value="390x844">iPhone 14</option>
+          <option value="430x932">iPhone 14 Pro Max</option>
+          <option value="412x915">Pixel 7</option>
+          <option value="360x800">Galaxy S20</option>
+        </optgroup>
+        <optgroup label="Tablets">
+          <option value="768x1024">iPad Mini</option>
+          <option value="820x1180">iPad Air</option>
+          <option value="1024x1366">iPad Pro</option>
+        </optgroup>
+        <optgroup label="Computers">
+          <option value="1280x800">Laptop</option>
+          <option value="1920x1080">Desktop (1080p)</option>
+        </optgroup>
+      </select>
+      <input id="dev-w" class="dev-num" type="number" min="200" max="3840" title="Width in pixels">
+      <span class="muted">×</span>
+      <input id="dev-h" class="dev-num" type="number" min="200" max="3840" title="Height in pixels">
+      <button id="dev-rotate" class="small ghost" title="Rotate (swap width and height)">⟲</button>
+      <span id="dev-zoom" class="muted small" title="The preview is shrunk to fit the pane"></span>
+      <span class="spacer"></span>
+      <button id="preview-full" class="small ghost" title="Show the preview on the whole screen (Esc to leave)">⛶ Full screen</button>
+    </div>
+    <div class="preview-stage" id="preview-stage">
+      <div class="device-box" id="device-box">
+        <div class="device" id="device">
+          <iframe id="preview" title="Website preview"></iframe>
+          <div class="dev-handle dev-r" data-edge="r"></div>
+          <div class="dev-handle dev-b" data-edge="b"></div>
+          <div class="dev-handle dev-rb" data-edge="rb"></div>
+        </div>
+      </div>
+    </div>
   </section>
 </div>
 
@@ -177,5 +217,6 @@
 <script src="vendor/codemirror.js"></script>
 <script src="fields.js"></script>
 <script src="app.js"></script>
+<script src="panes.js"></script>
 </body>
 </html>

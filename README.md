@@ -17,6 +17,9 @@ There is no CMS server, database or build step: **the HTML files are the content
 - **Easy edit** tab: forms generated from `data-edit` markers in the page (below).
 - **Raw code** tab: CodeMirror editor for any `.html` / `.css` / `.js` file. Edits the same file, so both tabs stay in sync.
 - **Preview**: the page as it will look after publishing.
+  - Screen size menu, like the device toolbar in Chrome DevTools: **Fit to pane** (default), **Responsive** (type a width × height, or drag the right/bottom edge or corner), or a phone, tablet or computer preset. ⟲ swaps width and height. Sizes bigger than the pane are shrunk to fit; the zoom is shown next to the size.
+  - **Full screen** shows only the preview; Esc or **Exit full screen** goes back.
+- **Resizing panes**: drag the lines between the sidebar, editor and preview. Double-click a line to reset it. The editor has its own width for Raw code and diffs. Pane widths and the screen size are remembered on this computer.
 - **Publish**: pushes all changed files as one commit. Warns if a file was changed on GitHub since the last download.
 - **All files** (sidebar): every file in the GitHub branch, including `editor/`, `.github/` and `.claude/`. Files that are not part of the website are shown in grey italics. View only: click a file to see its contents (text or image). Website files have an **Edit in Explorer** button.
 - **Changes** (sidebar, next to Explorer): files changed, added or deleted since the last download or publish (only what Publish would send).
