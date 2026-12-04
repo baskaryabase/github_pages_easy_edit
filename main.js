@@ -541,6 +541,61 @@ handle('remote:read', async (p, sha) => {
   return { kind: 'text', text: buf.toString('utf8'), size: buf.length };
 });
 
+// ---------- releases ----------
+// The site's GitHub Action tags every push to the branch as release-<n>. Restoring a release loads
+// its website files into the local copy as ordinary changes, which the owner reviews and publishes.
+const SHA = /^[0-9a-f]{40}$/;
+handle('releases:list', async () => (await client()).releases());
+
+// Writes `files` (path -> blob sha) under dir, reusing identical files from the local copy.
+async function writeTree(gh, files, dir) {
+  for (const [p, sha] of Object.entries(files)) {
+    const dest = path.resolve(dir, p);
+    if (!dest.startsWith(dir + path.sep)) continue;
+    if (fs.existsSync(dest) && gitBlobSha(fs.readFileSync(dest)) === sha) continue;
+    const local = path.join(WORKSPACE, p);
+    let buf = fs.existsSync(local) ? fs.readFileSync(local) : null;
+    if (!buf || gitBlobSha(buf) !== sha) buf = await gh.blob(sha);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, buf);
+  }
+}
+
+// A read-only copy of a release for the preview pane. Only the last one previewed is kept.
+handle('releases:preview', async (sha) => {
+  if (!SHA.test(sha)) throw new Error('Invalid release.');
+  const s = readState();
+  const root = path.join(DATA, 'sites', s.id, 'release-preview');
+  const dir = path.join(root, sha);
+  const listFile = path.join(root, `${sha}.json`);
+  if (!fs.existsSync(listFile)) {
+    fs.rmSync(root, { recursive: true, force: true });
+    const gh = await client(s);
+    const files = managedOf(await gh.treeAt(sha));
+    fs.mkdirSync(dir, { recursive: true });
+    await writeTree(gh, files, dir);
+    fs.writeFileSync(listFile, JSON.stringify(Object.keys(files)));
+  }
+  return { url: pathToFileURL(dir + path.sep).href, files: JSON.parse(fs.readFileSync(listFile, 'utf8')) };
+});
+
+handle('releases:restore', async (sha) => {
+  if (!SHA.test(sha)) throw new Error('Invalid release.');
+  const s = readState();
+  if (!s.baseCommitSha) throw new Error('Download the website first.');
+  if (localChanges(s).length) throw new Error('You have changes that are not published. Publish them, or click Download latest to drop them, then restore.');
+  const gh = await client(s);
+  const head = await gh.head();
+  if (head.commitSha !== s.baseCommitSha) throw new Error('The website was changed on GitHub since your last download. Click Download latest, then restore again.');
+  const files = managedOf(await gh.treeAt(sha));
+  await writeTree(gh, files, WORKSPACE);
+  // Files on GitHub now that the release didn't have are removed (on publish).
+  for (const p of Object.keys(s.baseFiles || {})) if (!files[p] && fs.existsSync(ws(p))) fs.unlinkSync(ws(p));
+  const changed = localChanges(readState()).length;
+  writeState({ dirty: changed > 0 });
+  return { changed };
+});
+
 // Commits local changes on top of the current GitHub branch. paths: only these files (default: all changes).
 // Files changed on GitHub but not here are left as they are on GitHub.
 handle('publish', async ({ force = false, message, paths } = {}) => {

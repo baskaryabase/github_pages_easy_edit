@@ -31,4 +31,7 @@ contextBridge.exposeInMainWorld('api', {
   switchSite: call('sites:switch'),
   discardSite: call('sites:discard'),
   removeSite: call('sites:remove'),
+  listReleases: call('releases:list'),
+  previewRelease: call('releases:preview'),
+  restoreRelease: call('releases:restore'),
 });

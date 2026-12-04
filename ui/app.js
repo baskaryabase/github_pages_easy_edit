@@ -84,6 +84,7 @@ function currentRoute() {
   return (sec && sec.route) || '';
 }
 function refreshPreview() {
+  if (relSel) return; // showing a release; the local copy comes back with "Back to your version"
   const page = isHtml(file) ? file : lastPage;
   if (!page) return;
   const route = currentRoute();
@@ -457,9 +458,11 @@ $('btn-delete').onclick = async () => {
 // ---------- load ----------
 async function reload() {
   remote = null; $('all-files').replaceChildren(); $('all-note').textContent = '';
+  endReleasePreview(); releases = null; $('rel-list').replaceChildren(); $('rel-note').textContent = '';
   state = await call('state');
   renderSites();
   if (side === 'all') loadRemote();
+  if (side === 'releases') loadReleases();
   $('empty').classList.toggle('hidden', state.hasWorkspace);
   renderStatus();
   if (!state.hasWorkspace) { files = []; file = null; cm && cm.destroy(); cm = null; changes = []; renderChanges(); return; }
@@ -679,6 +682,85 @@ async function showRemote(p) {
   });
 }
 
+// ---------- releases (release-<n> tags made by the site's GitHub Action) ----------
+let releases = null;   // { headSha, total, releases: [{ name, n, sha, date, author, message }] }
+let relSel = null;     // sha of the release shown in the preview (null: the preview shows the local copy)
+const PREVIEW_LABEL = $('preview-label').cloneNode(true);
+
+async function loadReleases() {
+  if (!state.hasToken) { $('rel-note').textContent = 'Connect to GitHub in Settings to see the releases.'; return; }
+  $('rel-note').textContent = 'Reading releases from GitHub…';
+  const site = state.siteId;
+  let r;
+  try { r = await call('listReleases'); } catch (e) { if (site === state.siteId) $('rel-note').textContent = 'Could not read GitHub: ' + e.message; return; }
+  if (site !== state.siteId) return;
+  releases = r;
+  renderReleases();
+}
+function renderReleases() {
+  if (!releases) return;
+  const list = releases.releases;
+  $('rel-note').textContent = !list.length
+    ? 'No releases yet. Each push to the website creates one, once the release workflow is added to the repository (see the PageKeeper README).'
+    : `Click a release to preview it.${releases.total > list.length ? ` Showing the newest ${list.length} of ${releases.total}.` : ''}`;
+  $('rel-list').replaceChildren(...list.map((r) => {
+    const current = r.sha === releases.headSha;
+    const sel = r.sha === relSel;
+    return h('div', { class: 'release' + (sel ? ' active' : '') },
+      h('button', { class: 'rel-main', title: r.message || '', onclick: () => (sel ? endReleasePreview() : previewRelease(r)) },
+        h('div', { class: 'rel-head' }, h('b', {}, `Release ${r.n}`), current ? h('span', { class: 'tag-current', title: 'The version on GitHub now' }, 'current') : null),
+        h('div', { class: 'rel-meta' }, `${fmt(r.date)}${r.author ? ' · ' + r.author : ''}`),
+        r.message ? h('div', { class: 'rel-msg' }, r.message.split('\n')[0]) : null),
+      sel && !current ? h('button', { class: 'small primary restore', onclick: () => restoreRelease(r) }, 'Restore this version…') : null);
+  }));
+}
+$('rel-refresh').onclick = () => loadReleases();
+
+async function previewRelease(r) {
+  relSel = r.sha;
+  renderReleases();
+  const bar = $('preview-bar');
+  bar.classList.add('release-mode');
+  $('preview-label').textContent = `Loading release ${r.n}…`;
+  $('preview-back').classList.remove('hidden');
+  let p;
+  try { p = await call('previewRelease', r.sha); } catch (e) {
+    if (relSel === r.sha) { $('preview-label').textContent = 'Could not load the release: ' + e.message; }
+    return;
+  }
+  if (relSel !== r.sha) return; // another release was clicked meanwhile
+  const want = isHtml(file) ? file : lastPage;
+  const page = p.files.includes(want) ? want : p.files.includes('index.html') ? 'index.html' : p.files.find(isHtml);
+  $('preview-label').textContent = `Release ${r.n} (${fmt(r.date)}) – an earlier version, not your copy`;
+  previewKey = null;
+  $('preview').src = page ? `${p.url}${page}?t=${Date.now()}` : 'about:blank';
+}
+function endReleasePreview() {
+  if (!relSel) return;
+  relSel = null;
+  $('preview-bar').classList.remove('release-mode');
+  $('preview-label').replaceWith(PREVIEW_LABEL.cloneNode(true));
+  $('preview-back').classList.add('hidden');
+  renderReleases();
+  refreshPreview();
+}
+$('preview-back').onclick = () => endReleasePreview();
+
+async function restoreRelease(r) {
+  if (saveTimer) await flush();
+  if (!confirm(`Restore release ${r.n} from ${fmt(r.date)}?\n\nYour copy of the website is replaced with that version. The live website does not change until you publish, and you can review every changed file under Changes first.`)) return;
+  try {
+    const res = await busy(`Restoring release ${r.n}…`, () => call('restoreRelease', r.sha));
+    endReleasePreview();
+    await reload();
+    setSide('changes');
+    $('commit-msg').value = `Restore release ${r.n}`;
+    toast(res.changed
+      ? `Release ${r.n} is restored on this computer (${res.changed} file${res.changed > 1 ? 's' : ''} changed). Review ${res.changed > 1 ? 'them' : 'it'} under Changes, then click Commit & push to make it live.`
+      : `Your copy already matches release ${r.n}.`, false, 9000);
+  } catch (e) { toast('Could not restore: ' + e.message, true); }
+}
+
 // ---------- actions ----------
 async function download(skipConfirm = false) {
   if (!skipConfirm && state.dirty && !confirm('You have changes that are not published.\nDownloading will replace them with what is on the website. Continue?')) return;
@@ -705,7 +787,7 @@ async function publish({ paths, message } = {}) {
     state = await call('state');
     renderStatus();
     await refreshChanges();
-    if (r.changed.length) { remote = null; if (side === 'all') loadRemote(); }
+    if (r.changed.length) { remote = null; if (side === 'all') loadRemote(); releases = null; }
     toast(r.changed.length ? `Published ${r.changed.length - r.deleted.length} file(s)${r.deleted.length ? `, removed ${r.deleted.length}` : ''}! The website updates in about 1–2 minutes.` : 'Nothing to publish – the website is already up to date.', false, 7000);
     return true;
   } catch (e) { toast('Publish failed: ' + e.message, true); return false; }
@@ -762,16 +844,19 @@ function renderChanges() {
 function setSide(which) {
   const leaving = side;
   side = which;
-  for (const k of ['explorer', 'changes', 'all']) {
+  for (const k of ['explorer', 'changes', 'all', 'releases']) {
     $('side-' + k).classList.toggle('active', which === k);
     $('pane-' + k).classList.toggle('hidden', which !== k);
   }
   if ((leaving === 'changes' && diffPath) || (leaving === 'all' && remotePath)) closeDiff();
   if (which === 'changes') refreshChanges();
   if (which === 'all' && !remote) loadRemote();
+  if (leaving === 'releases' && which !== 'releases') endReleasePreview();
+  if (which === 'releases' && !releases) loadReleases();
 }
 $('side-explorer').onclick = () => setSide('explorer');
 $('side-all').onclick = () => setSide('all');
+$('side-releases').onclick = () => setSide('releases');
 $('side-changes').onclick = async () => { if (saveTimer) await flush(); setSide('changes'); };
 $('changes-refresh').onclick = () => refreshChanges();
 $('changes-all').onchange = (e) => { unticked.clear(); if (!e.target.checked) for (const c of changes) unticked.add(c.path); renderChanges(); };

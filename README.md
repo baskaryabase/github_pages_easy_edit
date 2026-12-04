@@ -23,6 +23,10 @@ There is no CMS server, database or build step: **the HTML files are the content
   - Click a file to see a diff against the version on GitHub. Photos are shown before and after.
   - Untick files to leave them for later, type a message and click **Commit & push**. Only the ticked files are committed, on top of the current GitHub branch.
   - Files someone else changed on GitHub are kept as they are. If both of you changed the same file, you get the "Publish anyway?" prompt.
+- **Releases** (sidebar): earlier versions of the website, one per push to the branch (see [Releases](#releases) below). Newest first, with date, author and commit message; **current** marks the version on GitHub now.
+  - Click a release to preview it in the preview pane (a separate read-only copy). **Back to your version** returns to your copy.
+  - **Restore this version…** replaces your copy's website files with that release's. Nothing goes live yet: the differences show up under **Changes** with the message "Restore release N", and **Commit & push** publishes them as a new commit. History is never rewritten, and undoing a restore is restoring the release before it.
+  - Only allowed when you have no unpublished changes and your copy matches GitHub. `.github/`, `editor/` and other files outside the website are left as they are.
 - **Settings → Connect with** (secrets are stored encrypted with the OS keychain):
   - **Access token**: fine-grained token with "Contents: Read and write" on this repo only. Uses the GitHub REST API.
   - **SSH key** (one per site): the app creates an ed25519 key and shows the public key, with steps to add it as a **deploy key** with **Allow write access** (repo Settings → Deploy keys). The key is limited to this one repo and never expires.
@@ -59,6 +63,47 @@ Rules of thumb
 - Lists can't be nested, and the last item can't be removed (it is the template for new ones).
 - The editor serializes the page with the browser's HTML serializer. Boolean attributes become
   `attr=""` and `&` in text becomes `&amp;`. Write pages that way to keep diffs clean.
+
+## Releases
+
+Releases are git tags named `release-1`, `release-2`, … on the site's repository. A GitHub Action creates one for every push to `main`, whether it comes from PageKeeper, git or the GitHub website. PageKeeper reads the tags with either connection method (token: Git Data API; SSH: `git ls-remote` + a shallow fetch of the newest 30).
+
+To turn releases on for a site, add this file to its repository as `.github/workflows/release.yml` (once, with git or on github.com; PageKeeper never writes `.github/`):
+
+```yaml
+name: Release
+on:
+  push:
+    branches: [main]          # the site's branch
+permissions:
+  contents: write
+concurrency:
+  group: release              # one run at a time, so numbers never clash
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git tag --points-at "$GITHUB_SHA" | grep -qE '^release-[0-9]+$'; then exit 0; fi
+          last=$(git tag -l 'release-*' | sed -n 's/^release-\([0-9][0-9]*\)$/\1/p' | sort -n | tail -n 1)
+          next=$(( ${last:-0} + 1 ))
+          if [ -n "$last" ]; then
+            notes=$(git log -n 50 --format='- %s (%h, %an)' "release-$last..$GITHUB_SHA")
+          else
+            notes=$(git log -n 1 --format='- %s (%h, %an)' "$GITHUB_SHA")
+          fi
+          gh release create "release-$next" --target "$GITHUB_SHA" --title "Release $next" --notes "$notes"
+```
+
+The release notes list every commit since the previous release. Tags created by the workflow's own token don't start the workflow again. Only the newest 30 releases are listed in the app.
 
 ## Development
 

@@ -51,11 +51,46 @@ class GitHub {
   async head() {
     const ref = await this.req('GET', `/git/ref/heads/${encodeURIComponent(this.branch)}`);
     const commit = await this.req('GET', `/git/commits/${ref.object.sha}`);
-    const tree = await this.req('GET', `/git/trees/${commit.tree.sha}?recursive=1`);
+    return { commitSha: ref.object.sha, treeSha: commit.tree.sha, files: await this.files(commit.tree.sha) };
+  }
+
+  async files(treeSha) {
+    const tree = await this.req('GET', `/git/trees/${treeSha}?recursive=1`);
     if (tree.truncated) throw new Error('Repository tree too large to read.');
     const files = {};
     for (const e of tree.tree) if (e.type === 'blob') files[e.path] = e.sha;
-    return { commitSha: ref.object.sha, treeSha: commit.tree.sha, files };
+    return files;
+  }
+
+  // Files (path -> blob sha) of any commit.
+  async treeAt(sha) {
+    return this.files((await this.req('GET', `/git/commits/${sha}`)).tree.sha);
+  }
+
+  // Release tags (release-<n>, made by the site's GitHub Action), newest first, with the date,
+  // author and message of each tagged commit. Only the newest `limit` are read.
+  async releases(limit = 30) {
+    const ref = await this.req('GET', `/git/ref/heads/${encodeURIComponent(this.branch)}`);
+    let refs = [];
+    try { refs = await this.req('GET', '/git/matching-refs/tags/release-'); } catch (e) { if (e.status !== 404) throw e; }
+    const all = [];
+    for (const r of refs) {
+      const m = /^refs\/tags\/(release-(\d+))$/.exec(r.ref);
+      if (m) all.push({ name: m[1], n: Number(m[2]), object: r.object });
+    }
+    all.sort((a, b) => b.n - a.n);
+    const shown = all.slice(0, limit);
+    // A few requests at a time.
+    for (let i = 0; i < shown.length; i += 6) {
+      await Promise.all(shown.slice(i, i + 6).map(async (t) => {
+        let sha = t.object.sha;
+        if (t.object.type === 'tag') sha = (await this.req('GET', `/git/tags/${sha}`)).object.sha;
+        const c = await this.req('GET', `/git/commits/${sha}`);
+        Object.assign(t, { sha, date: c.committer.date, author: c.author.name, message: (c.message || '').trim() });
+        delete t.object;
+      }));
+    }
+    return { headSha: ref.object.sha, total: all.length, releases: shown };
   }
 
   async blob(sha) {

@@ -23,6 +23,7 @@
       <button id="side-explorer" class="active">Explorer</button>
       <button id="side-changes">Changes <span id="changes-count" class="count hidden"></span></button>
       <button id="side-all" title="Every file in the GitHub repository (view only)">All files</button>
+      <button id="side-releases" title="Earlier versions of the website: preview or restore them">Releases</button>
     </div>
     <div id="pane-explorer">
       <div class="side-title side-head"><span>Files</span><button id="btn-new" class="small" title="Create a new HTML, CSS or JavaScript file">+ New file</button></div>
@@ -34,6 +35,11 @@
       <div class="side-title side-head"><span>On GitHub</span><button id="all-refresh" class="small ghost" title="Read the file list from GitHub again">↻</button></div>
       <p id="all-note" class="muted small changes-note"></p>
       <div id="all-files"></div>
+    </div>
+    <div id="pane-releases" class="hidden">
+      <div class="side-title side-head"><span>Releases</span><button id="rel-refresh" class="small ghost" title="Read the releases from GitHub again">↻</button></div>
+      <p id="rel-note" class="muted small changes-note"></p>
+      <div id="rel-list"></div>
     </div>
     <div id="pane-changes" class="hidden">
       <textarea id="commit-msg" rows="3" placeholder="What did you change? (optional)"></textarea>
@@ -60,7 +66,7 @@
     </div>
   </main>
   <section class="preview">
-    <div class="preview-bar">Preview <span class="hint">– this is how the page will look after publishing</span></div>
+    <div class="preview-bar" id="preview-bar"><span id="preview-label">Preview <span class="hint">– this is how the page will look after publishing</span></span><span class="spacer"></span><button id="preview-back" class="small ghost hidden">Back to your version</button></div>
     <iframe id="preview" title="Website preview"></iframe>
   </section>
 </div>

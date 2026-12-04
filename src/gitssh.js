@@ -1,6 +1,6 @@
 'use strict';
 // GitHub access over SSH with a deploy key, using the git bundled with the app (dugite).
-// Same interface as GitHub in github.js: check(), head(), blob(sha), commit(...).
+// Same interface as GitHub in github.js: check(), head(), blob(sha), commit(...), releases(), treeAt(sha).
 // Objects are kept in a small bare cache repo; the website files themselves stay in the workspace.
 
 const fs = require('fs');
@@ -160,12 +160,57 @@ class GitSsh {
     return this.session(async () => {
       const commitSha = await this.fetch();
       const treeSha = (await this.git(['rev-parse', `${commitSha}^{tree}`])).trim();
-      const files = {};
-      for (const entry of (await this.git(['ls-tree', '-r', '-z', commitSha])).split('\0')) {
-        const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(entry);
-        if (m) files[m[2]] = m[1];
+      return { commitSha, treeSha, files: await this.lsTree(commitSha) };
+    });
+  }
+
+  async lsTree(commitSha) {
+    const files = {};
+    for (const entry of (await this.git(['ls-tree', '-r', '-z', commitSha])).split('\0')) {
+      const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(entry);
+      if (m) files[m[2]] = m[1];
+    }
+    return files;
+  }
+
+  // Release tags (release-<n>, made by the site's GitHub Action), newest first, with the date,
+  // author and message of each tagged commit. Only the newest `limit` are fetched.
+  releases(limit = 30) {
+    return this.session(async () => {
+      const out = await this.git(['ls-remote', this.remote, `refs/heads/${this.branch}`, 'refs/tags/release-*']);
+      const tags = new Map();
+      let headSha = null;
+      for (const line of out.split('\n')) {
+        const [sha, ref] = line.split('\t');
+        if (!ref) continue;
+        if (ref === `refs/heads/${this.branch}`) { headSha = sha; continue; }
+        const m = /^refs\/tags\/(release-(\d+))(\^\{\})?$/.exec(ref);
+        // Annotated tags are listed twice; the "^{}" line has the commit.
+        if (m && (m[3] || !tags.has(m[1]))) tags.set(m[1], { name: m[1], n: Number(m[2]), sha });
       }
-      return { commitSha, treeSha, files };
+      const all = [...tags.values()].sort((a, b) => b.n - a.n);
+      const shown = all.slice(0, limit);
+      if (shown.length) {
+        await this.git(['fetch', '--quiet', '--depth=1', '--no-tags', this.remote, ...shown.map((t) => `+refs/tags/${t.name}:refs/tags/${t.name}`)]);
+        const log = await this.git(['show', '-s', '--format=%H%x00%cI%x00%an%x00%B%x1e', ...new Set(shown.map((t) => t.sha))]);
+        const info = {};
+        for (const rec of log.split('\x1e')) {
+          const [h, date, author, message] = rec.replace(/^\s+/, '').split('\0');
+          if (h) info[h] = { date, author, message: (message || '').trim() };
+        }
+        for (const t of shown) Object.assign(t, info[t.sha]);
+      }
+      return { headSha, total: all.length, releases: shown };
+    });
+  }
+
+  // Files (path -> blob sha) of any commit, fetching it into the cache first if needed.
+  treeAt(sha) {
+    return this.session(async () => {
+      try { await this.git(['cat-file', '-e', `${sha}^{tree}`]); } catch {
+        await this.git(['fetch', '--quiet', '--depth=1', '--no-tags', this.remote, sha]);
+      }
+      return this.lsTree(sha);
     });
   }
 
