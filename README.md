@@ -1,6 +1,6 @@
-# RAAA Site Editor
+# PageKeeper
 
-Desktop app (Electron) for editing this static website and publishing it to GitHub Pages.
+PageKeeper is a desktop app (Electron) for editing static websites hosted on GitHub Pages and publishing them, with no coding needed.
 There is no CMS server, database or build step: **the HTML files are the content**.
 
 - **Sites** (list at the top): one entry per GitHub repository + branch. Each site has its own connection (token or SSH key), its own local copy and its own unpublished changes, so switching never mixes files. Sites with unpublished changes are marked •.
@@ -27,7 +27,7 @@ There is no CMS server, database or build step: **the HTML files are the content
   - **Access token**: fine-grained token with "Contents: Read and write" on this repo only. Uses the GitHub REST API.
   - **SSH key** (one per site): the app creates an ed25519 key and shows the public key, with steps to add it as a **deploy key** with **Allow write access** (repo Settings → Deploy keys). The key is limited to this one repo and never expires.
     - Uses a git bundled in the app (dugite-native), so nothing needs installing. GitHub's host keys are pinned, and your own git config and `~/.ssh/config` are ignored.
-    - Commits are authored as `RAAA Site Editor <site-editor@localhost>`.
+    - Commits are authored as `PageKeeper <pagekeeper@localhost>`.
     - The private key is written to a temporary user-only file during each git operation and deleted afterwards.
     - **Use existing key file…** uses a private key you already have (OpenSSH format, no passphrase), for example a key on your GitHub account, which then works for all your repositories. Older PEM keys need converting a copy first (`ssh-keygen -p -f copy`).
     - **Export keys…** saves the pair as OpenSSH files (`name`, readable only by you, and `name.pub`), for use with `ssh`/`git` elsewhere. **Show private key** displays it after a warning; it is hidden again when Settings closes.
@@ -72,10 +72,10 @@ npm run dist       # macOS .dmg (arm64 + x64) and Windows .exe into dist/
 `npm run fetch:git` (also run before dev/start/dist) downloads the portable git builds for darwin-arm64, darwin-x64 and win32-x64 into `vendor-git/`. Downloads are checksum-verified against dugite's manifest. Git Credential Manager and git-lfs are removed. Each installer gets its platform's copy as `resources/git`.
 
 Test hooks, which only work when the app is not packaged:
-- `RAAA_GITHUB_API=<url>` points the app at a mock GitHub API.
-- `RAAA_TEST_PICK=<file>` skips the photo picker dialog.
-- `RAAA_TEST_SAVE=<file>` skips the save dialog when exporting the SSH key.
-- `RAAA_TEST_KEY=<file>` skips the open dialog in **Use existing key file…**.
-- `RAAA_GIT_REMOTE=<path or url>` makes SSH mode use another git remote, such as a local bare repo.
+- `PAGEKEEPER_GITHUB_API=<url>` points the app at a mock GitHub API.
+- `PAGEKEEPER_TEST_PICK=<file>` skips the photo picker dialog.
+- `PAGEKEEPER_TEST_SAVE=<file>` skips the save dialog when exporting the SSH key.
+- `PAGEKEEPER_TEST_KEY=<file>` skips the open dialog in **Use existing key file…**.
+- `PAGEKEEPER_GIT_REMOTE=<path or url>` makes SSH mode use another git remote, such as a local bare repo.
 
 macOS builds are unsigned: the owner must right-click > Open the first time.

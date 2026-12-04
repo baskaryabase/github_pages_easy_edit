@@ -1,8 +1,8 @@
 {
-  "name": "raaa-site-editor",
-  "productName": "RAAA Site Editor",
+  "name": "pagekeeper",
+  "productName": "PageKeeper",
   "version": "1.0.0",
-  "description": "Desktop editor for the RAAA Rubber Industries website",
+  "description": "Edit GitHub Pages websites without writing code",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -20,8 +20,8 @@
     "fetch:git": "node scripts/fetch-git.js"
   },
   "build": {
-    "appId": "com.raaarubber.siteeditor",
-    "productName": "RAAA Site Editor",
+    "appId": "com.pagekeeper.app",
+    "productName": "PageKeeper",
     "files": [
       "main.js",
       "preload.js",

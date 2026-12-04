@@ -26,7 +26,7 @@ class GitHub {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${this.token}`,
         'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'raaa-site-editor',
+        'User-Agent': 'pagekeeper',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,

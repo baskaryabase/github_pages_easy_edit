@@ -18,11 +18,11 @@ const IMAGE = /\.(png|jpe?g|webp|gif|svg|ico|avif)$/i;
 
 const DATA = app.getPath('userData');
 // Dev only: point at a mock GitHub API for testing.
-const API = !app.isPackaged ? process.env.RAAA_GITHUB_API : undefined;
+const API = !app.isPackaged ? process.env.PAGEKEEPER_GITHUB_API : undefined;
 const STATE_FILE = path.join(DATA, 'state.json');
 const GIT_DIR = path.join(DATA, 'git');
 // Dev only: use a local repository instead of git@github.com for SSH tests.
-const GIT_REMOTE = !app.isPackaged ? process.env.RAAA_GIT_REMOTE : undefined;
+const GIT_REMOTE = !app.isPackaged ? process.env.PAGEKEEPER_GIT_REMOTE : undefined;
 
 // ---------- persisted state ----------
 // state.json: { currentId, sites: [site] }. A site is one repository + branch with its own
@@ -250,7 +250,7 @@ handle('settings:save', async ({ owner, repo, branch, method = 'token', token })
 // Creates a new SSH key pair for the current site. The private key is stored encrypted; the public key is shown to paste into GitHub.
 handle('ssh:generate', async () => {
   if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Secure storage is not available on this computer.');
-  const { privateKey, publicKey } = generateKey('site-editor');
+  const { privateKey, publicKey } = generateKey('pagekeeper');
   writeState({ sshKeyEnc: await encrypt(privateKey), sshPublicKey: publicKey, sshKeySource: 'created' });
   return publicKey;
 });
@@ -260,7 +260,7 @@ handle('ssh:generate', async () => {
 handle('ssh:import', async () => {
   if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Secure storage is not available on this computer.');
   // Dev only: skip the native dialog so automated tests can import.
-  const r = !app.isPackaged && process.env.RAAA_TEST_KEY ? { filePaths: [process.env.RAAA_TEST_KEY] } : await dialog.showOpenDialog(win, {
+  const r = !app.isPackaged && process.env.PAGEKEEPER_TEST_KEY ? { filePaths: [process.env.PAGEKEEPER_TEST_KEY] } : await dialog.showOpenDialog(win, {
     title: 'Use an existing SSH key',
     buttonLabel: 'Use this key',
     defaultPath: path.join(app.getPath('home'), '.ssh'),
@@ -289,10 +289,10 @@ handle('ssh:export', async () => {
   const key = await decrypt(s.sshKeyEnc);
   if (!key || !s.sshPublicKey) throw new Error('No SSH key yet. Create one first.');
   // Dev only: skip the native dialog so automated tests can export.
-  const r = !app.isPackaged && process.env.RAAA_TEST_SAVE ? { filePath: process.env.RAAA_TEST_SAVE } : await dialog.showSaveDialog(win, {
+  const r = !app.isPackaged && process.env.PAGEKEEPER_TEST_SAVE ? { filePath: process.env.PAGEKEEPER_TEST_SAVE } : await dialog.showSaveDialog(win, {
     title: 'Export SSH key',
     buttonLabel: 'Export',
-    defaultPath: path.join(app.getPath('documents'), `${(s.repo || 'site').replace(/[^\w.-]+/g, '-')}-editor-key`),
+    defaultPath: path.join(app.getPath('documents'), `${(s.repo || 'site').replace(/[^\w.-]+/g, '-')}-pagekeeper-key`),
     message: 'Saves the private key with this name, and the public key next to it with ".pub" added.',
   });
   if (r.canceled || !r.filePath) return null;
@@ -448,7 +448,7 @@ handle('file:write', (rel, text) => {
 // Returns the chosen image's path relative to the page `fromFile` (e.g. "assets/photo.jpg").
 handle('image:pick', async (fromFile = 'index.html') => {
   // Dev only: skip the native dialog so automated tests can add a photo.
-  const r = !app.isPackaged && process.env.RAAA_TEST_PICK ? { filePaths: [process.env.RAAA_TEST_PICK] } : await dialog.showOpenDialog(win, {
+  const r = !app.isPackaged && process.env.PAGEKEEPER_TEST_PICK ? { filePaths: [process.env.PAGEKEEPER_TEST_PICK] } : await dialog.showOpenDialog(win, {
     title: 'Choose a photo',
     properties: ['openFile'],
     filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'] }],
@@ -606,7 +606,7 @@ function createWindow() {
     height: 900,
     minWidth: 1000,
     minHeight: 640,
-    title: 'RAAA Site Editor',
+    title: 'PageKeeper',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));

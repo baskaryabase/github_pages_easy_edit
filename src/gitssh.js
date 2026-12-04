@@ -15,13 +15,13 @@ github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAA
 github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
 `;
 
-const AUTHOR = { name: 'RAAA Site Editor', email: 'site-editor@localhost' };
+const AUTHOR = { name: 'PageKeeper', email: 'pagekeeper@localhost' };
 
 // ---------- key generation (ed25519, OpenSSH format) ----------
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0); return b; };
 const sshStr = (b) => Buffer.concat([u32(b.length), Buffer.isBuffer(b) ? b : Buffer.from(b)]);
 
-function generateKey(comment = 'raaa-site-editor') {
+function generateKey(comment = 'pagekeeper') {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const pub = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
   const seed = Buffer.from(privateKey.export({ format: 'jwk' }).d, 'base64url');
@@ -70,7 +70,7 @@ function readPrivateKey(text) {
   const type = pubBlob.subarray(4, 4 + pubBlob.readUInt32BE(0)).toString();
   return {
     privateKey: `-----BEGIN OPENSSH PRIVATE KEY-----\n${buf.toString('base64').match(/.{1,70}/g).join('\n')}\n-----END OPENSSH PRIVATE KEY-----\n`,
-    publicKey: `${type} ${pubBlob.toString('base64')} site-editor`,
+    publicKey: `${type} ${pubBlob.toString('base64')} pagekeeper`,
   };
 }
 
@@ -90,7 +90,7 @@ class GitSsh {
     const ssh = process.platform === 'win32'
       ? path.join(process.env.LOCAL_GIT_DIRECTORY || '', 'usr', 'bin', 'ssh.exe')
       : '/usr/bin/ssh';
-    // git runs this through sh. Paths may contain spaces ("RAAA Site Editor"); ssh options split on
+    // git runs this through sh. Paths may contain spaces ("Application Support"); ssh options split on
     // whitespace too, so the known_hosts path is quoted once for sh and once more for ssh itself.
     const q = (v) => `"${slash(v).replace(/["\\$`]/g, '\\$&')}"`;
     return [q(ssh), '-F', '/dev/null', '-i', q(keyFile), '-o', 'IdentitiesOnly=yes',
