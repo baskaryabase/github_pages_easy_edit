@@ -127,3 +127,15 @@ Test hooks, which only work when the app is not packaged:
 - `PAGEKEEPER_GIT_REMOTE=<path or url>` makes SSH mode use another git remote, such as a local bare repo.
 
 macOS builds are unsigned: the owner must right-click > Open the first time.
+
+## App releases
+
+Every push to `main` builds PageKeeper on GitHub Actions (`.github/workflows/release.yml`) and publishes a GitHub release `v<major>.<minor>.<run number>` (e.g. `v1.0.12`) with:
+- `PageKeeper-<version>-mac-arm64.dmg` (Apple Silicon) and `PageKeeper-<version>-mac-x64.dmg` (Intel)
+- `PageKeeper-<version>-windows-setup.exe`
+
+The release notes list the commits and pull requests since the previous release. Pushes that only change `.md` files don't build. To build without pushing, use **Run workflow** on the repository's Actions tab.
+
+- **Version:** the major and minor numbers come from `package.json`; the last number is the workflow run number. Raise `version` in `package.json` (e.g. to `1.1.0`) to start a new series.
+- **Going back to an earlier version:** download its installer from the Releases page and install it over the current one. The Windows installer allows installing an older version; on macOS, replace the app in Applications. Sites and settings are kept, because they live in the user-data folder, not in the app.
+- **Not signed:** macOS shows a warning the first time (right-click > Open), and Windows SmartScreen asks to confirm ("More info" > "Run anyway").

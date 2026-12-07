@@ -1,0 +1,58 @@
+name: Build and release
+
+# Every push to main builds the installers and publishes them as a GitHub release:
+# macOS .dmg (Apple Silicon and Intel) and Windows .exe, version <major>.<minor>.<run number>.
+# Pushes that only change Markdown files are skipped. "Run workflow" on the Actions tab builds on demand.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # electron-builder makes the Windows installer on macOS too, so one runner builds all three.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Set version
+        run: |
+          base=$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')")
+          version="$base.${{ github.run_number }}"
+          npm version "$version" --no-git-tag-version
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Cache portable git downloads
+        uses: actions/cache@v4
+        with:
+          path: vendor-git/.cache
+          key: portable-git-${{ hashFiles('package-lock.json') }}
+
+      - name: Build installers
+        run: npm run dist -- --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false' # the macOS app is not signed
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist/*.dmg dist/*.exe
+          gh release create "v$VERSION" --target "$GITHUB_SHA" \
+            --title "PageKeeper $VERSION" --generate-notes \
+            dist/*.dmg dist/*.exe
